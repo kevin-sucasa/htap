@@ -1,0 +1,75 @@
+/// One log, two copies of it: `rows` holds what's true now, `history` what ever happened.
+namespace htap.db
+
+pub linear struct Db {
+    pub log: htap.log.Log
+    rows: Map<u64, htap.api.Todo>
+    pub history: htap.history.History
+}
+
+pub fn open(path: str) -> Db needs { std.sys.Fs } fails { std.sys.IoError, htap.log.LogError } {
+    let rows: Map<u64, htap.api.Todo> = Map.new()
+    let log = htap.log.open(path, { head, d =>
+        let p = htap.log.HEADER
+        for _ in 0..head.count {
+            match htap.log.read_change(d, mut p) {
+                .Insert(new) => { rows.insert(new.id, new.clone()) }
+                .Update { new, .. } => { rows.insert(new.id, new.clone()) }
+            }
+        }
+    })?
+    Db { log: move log, rows, history: htap.history.History.new() }
+}
+
+/// Adds every todo in one commit, or none of them.
+pub fn Db.add(mut db: Db, now_ms: u64, request: u64, todos: Vec<htap.api.Todo>) -> u64
+    needs { std.sys.Fs } fails { std.sys.IoError, htap.log.LogError, htap.api.TodoExists } {
+    let seen: Set<u64> = Set.new()
+    let changes: Vec<htap.log.Change> = Vec.with_capacity(todos.len())
+    for t in todos {
+        if db.rows.contains(t.id) || !seen.insert(t.id) { fail htap.api.TodoExists {} }
+        changes.push(htap.log.Change.Insert(t.clone()))
+    }
+    let lsn = db.log.append(now_ms, request, changes)?
+    for t in todos { db.rows.insert(t.id, t.clone()) }
+    lsn
+}
+
+/// Completes every todo in one commit, or none of them.
+pub fn Db.complete(mut db: Db, now_ms: u64, request: u64, ids: Vec<u64>) -> u64
+    needs { std.sys.Fs } fails { std.sys.IoError, htap.log.LogError, htap.api.TodoNotFound } {
+    let changes: Vec<htap.log.Change> = Vec.with_capacity(ids.len())
+    for id in ids {
+        let .Some(old) = db.rows.lookup(id) else { fail htap.api.TodoNotFound {} }
+        let new = htap.api.Todo { done: true, ..old.clone() }
+        changes.push(htap.log.Change.Update { old, new })
+    }
+    let lsn = db.log.append(now_ms, request, changes)?
+    for c in changes {
+        if c is .Update { new, .. } { db.rows.insert(new.id, new.clone()) }
+    }
+    lsn
+}
+
+pub fn Db.get(db: Db, id: u64) -> Option<htap.api.Todo> { db.rows.lookup(id) }
+
+pub fn Db.len(db: Db) -> u64 { db.rows.len() }
+
+pub fn Db.todos(db: Db) -> Vec<htap.api.Todo> {
+    let out: Vec<htap.api.Todo> = Vec.with_capacity(db.rows.len())
+    db.rows.for_each { _, t => out.push(t.clone()) }
+    out
+}
+
+/// History as of at least `at_least`. It fails if that commit doesn't exist yet.
+pub fn Db.timeline(mut db: Db, id: u64, at_least: u64) -> Vec<htap.api.TodoHistory>
+    needs { std.sys.Fs } fails { std.sys.IoError, htap.log.LogError, htap.api.NotYet } {
+    db.history.catch_up(db.log)?
+    if db.history.applied < at_least { fail htap.api.NotYet {} }
+    db.history.timeline(id)
+}
+
+pub fn Db.close(move db: Db) needs { std.sys.Fs } {
+    let Db { log, .. } = move db
+    log.close()
+}

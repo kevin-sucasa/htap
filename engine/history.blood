@@ -1,0 +1,118 @@
+/// `olap history todo_history`: every change, kept, one array per column.
+/// It only ever reads the log, so it can be thrown away and rebuilt.
+namespace htap.history
+
+pub const CHUNK: u64 = 4194304
+
+pub struct History {
+    lsn: Vec<u64>
+    at: Vec<u64>
+    change: Vec<u8>
+    id: Vec<u64>
+    done: Vec<u8>
+    /// Row `i`'s title is `titles[title_end[i - 1]..title_end[i]]`.
+    title_end: Vec<u64>
+    titles: std.bytes.Bytes
+    /// Where to read the log next, and the last LSN applied.
+    pub offset: u64
+    pub applied: u64
+}
+
+pub fn History.new() -> History {
+    History { lsn: [], at: [], change: [], id: [], done: [], title_end: [], titles: std.bytes.Bytes.new(), offset: 0, applied: 0 }
+}
+
+pub fn History.len(h: History) -> u64 { h.id.len() }
+
+priv fn History.push(mut h: History, head: htap.log.Head, kind: u8, row: htap.api.Todo) {
+    h.lsn.push(head.lsn)
+    h.at.push(head.at)
+    h.change.push(kind)
+    h.id.push(row.id)
+    h.done.push(if row.done { 1 } else { 0 })
+    h.titles.push_str(row.title)
+    h.title_end.push(h.titles.len())
+}
+
+/// Applies everything in the log that this copy hasn't seen.
+pub fn History.catch_up(mut h: History, log: htap.log.Log)
+    needs { std.sys.Fs } fails { std.sys.IoError, htap.log.LogError } {
+    let chunk = CHUNK
+    while h.offset < log.end {
+        let buf = std.bytes.Bytes.with_capacity(if log.end - h.offset < chunk { log.end - h.offset } else { chunk })
+        log.read(h.offset, chunk, mut buf)?
+        let d = buf.view_of()
+        let used: u64 = 0
+        while htap.log.read_head(d, used) is .Some(head) {
+            let p = used + htap.log.HEADER
+            for _ in 0..head.count {
+                match htap.log.read_change(d, mut p) {
+                    .Insert(new) => h.push(head, htap.log.INSERT, new),
+                    .Update { new, .. } => h.push(head, htap.log.UPDATE, new),
+                }
+            }
+            used += head.size
+            h.applied = head.lsn
+        }
+        if used == 0 {
+            if h.offset + chunk >= log.end { fail htap.log.LogError.Corrupt(h.offset) }
+            chunk *= 2
+        }
+        h.offset += used
+    }
+}
+
+priv fn History.title(h: History, i: u64) -> str {
+    let from = if i == 0 { 0 } else { h.title_end[i - 1] }
+    std.text.from_utf8_slice(h.titles.view_of()[from..h.title_end[i]]) ?? ""
+}
+
+/// Everything that happened to one todo: a scan of the id column, then the rows that match.
+pub fn History.timeline(h: History, id: u64) -> Vec<htap.api.TodoHistory> {
+    let out: Vec<htap.api.TodoHistory> = []
+    let ids = h.id.view_of()
+    for i in 0..ids.len() {
+        if ids[i] == id {
+            out.push(htap.api.TodoHistory {
+                lsn: h.lsn[i]
+                at: h.at[i]
+                change: if h.change[i] == htap.log.INSERT { "insert" } else { "update" }
+                id
+                title: h.title(i)
+                done: h.done[i] == 1
+            })
+        }
+    }
+    out
+}
+
+@derive(Copy, Eq, Show)
+pub struct FinishTime { pub finished: u64, pub total_ms: u64 }
+
+/// Joins each completion to the insert of the same todo and adds up the time between them.
+pub fn History.finish_time(h: History) -> FinishTime {
+    let made: Map<u64, u64> = Map.with_capacity(h.id.len())
+    let out = FinishTime { finished: 0, total_ms: 0 }
+    let ids = h.id.view_of()
+    let ats = h.at.view_of()
+    let kinds = h.change.view_of()
+    let dones = h.done.view_of()
+    for i in 0..ids.len() {
+        if kinds[i] == htap.log.INSERT {
+            made.insert(ids[i], ats[i])
+        } else if dones[i] == 1 {
+            if made.lookup(ids[i]) is .Some(t) {
+                out.finished += 1
+                out.total_ms += ats[i] - t
+            }
+        }
+    }
+    out
+}
+
+/// Changes of one kind: a scan of a single one-byte column.
+pub fn History.count_kind(h: History, kind: u8) -> u64 {
+    let n: u64 = 0
+    for k in h.change { if k == kind { n += 1 } }
+    n
+}

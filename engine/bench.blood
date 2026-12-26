@@ -1,0 +1,131 @@
+/// `htap-bench LOG_FILE ROWS`: writes, reads, history queries and recovery in one process.
+/// Every commit is synced to disk before it counts. Answers are checked, not just timed.
+namespace htap.bench
+
+const BATCH: u64 = 1000
+
+priv fn line(name: str, n: u64, ns: u64) needs { std.sys.Stdio } {
+    let rate = if ns == 0 { 0.0 } else { n.to_f64() * 1000000000.0 / ns.to_f64() }
+    std.sys.Stdio.eprintln("$name\t$n\t${ns / 1000} us\t${rate.to_u64()} /s")
+}
+
+priv fn spread(name: str, mut ns: Vec<u64>) needs { std.sys.Stdio } {
+    ns.sort()
+    std.sys.Stdio.eprintln("$name\tp50 ${ns[ns.len() / 2] / 1000} us\tp99 ${ns[ns.len() * 99 / 100] / 1000} us")
+}
+
+/// Visits 0..n in a scattered order: 7,368,787 is prime, so no id repeats when n isn't a multiple of it.
+priv fn scatter(i: u64, n: u64) -> u64 { i * 7368787 % n }
+
+priv fn work(path: str, n: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, htap.log.LogError, htap.api.TodoExists, htap.api.TodoNotFound, htap.api.NotYet } {
+    let db = htap.db.open(path)?
+    defer htap.db.Db.close(move db)
+
+
+    let t = std.perf.now_ns()
+    let i: u64 = 0
+    while i < n {
+        let rows: Vec<htap.api.Todo> = Vec.with_capacity(BATCH)
+        for k in i..std.num.min(i + BATCH, n) {
+            rows.push(htap.api.Todo { id: k, title: "todo number $k", done: false })
+        }
+        let _ = db.add(htap.handlers.now_ms(), i, rows)?
+        i += BATCH
+    }
+    line("insert, 1000 per commit", n, std.perf.now_ns() - t)
+
+    t = std.perf.now_ns()
+    let ups = n / 10
+    i = 0
+    while i < ups {
+        let ids: Vec<u64> = Vec.with_capacity(BATCH)
+        for k in i..std.num.min(i + BATCH, ups) { ids.push(scatter(k, n)) }
+        let _ = db.complete(htap.handlers.now_ms(), i, ids)?
+        i += BATCH
+    }
+    line("update, 1000 per commit", ups, std.perf.now_ns() - t)
+
+    t = std.perf.now_ns()
+    let found: u64 = 0
+    for k in 0..n {
+        if db.get(scatter(k, n)) is .Some(r) { found += r.title.len() }
+    }
+    line("read by id", n, std.perf.now_ns() - t)
+    assert found > n
+
+    t = std.perf.now_ns()
+    db.history.catch_up(db.log)?
+    line("history: load from log", n + ups, std.perf.now_ns() - t)
+    assert db.history.len() == n + ups
+    assert db.history.applied == db.log.lsn
+
+    let took: Vec<u64> = []
+    for _ in 0..20 {
+        t = std.perf.now_ns()
+        assert db.history.count_kind(htap.log.UPDATE) == ups
+        took.push(std.perf.now_ns() - t)
+    }
+    spread("history: count updates", mut took)
+    took = []
+    for k in 0..20 {
+        t = std.perf.now_ns()
+        assert db.history.timeline(scatter(k, n)).len() == 2
+        took.push(std.perf.now_ns() - t)
+    }
+    spread("history: one todo's timeline", mut took)
+    took = []
+    for _ in 0..5 {
+        t = std.perf.now_ns()
+        assert db.history.finish_time().finished == ups
+        took.push(std.perf.now_ns() - t)
+    }
+    spread("history: time-to-finish join", mut took)
+
+    let writes: Vec<u64> = []
+    let fresh: Vec<u64> = []
+    let start = std.perf.now_ns()
+    for k in 0..2000 {
+        let id = n + k
+        t = std.perf.now_ns()
+        let lsn = db.add(htap.handlers.now_ms(), id, [htap.api.Todo { id, title: "single", done: false }])?
+        writes.push(std.perf.now_ns() - t)
+        t = std.perf.now_ns()
+        db.history.catch_up(db.log)?
+        assert db.history.applied == lsn
+        fresh.push(std.perf.now_ns() - t)
+    }
+    line("insert, 1 per commit", 2000, std.perf.now_ns() - start)
+    spread("  commit", mut writes)
+    spread("  commit visible in history", mut fresh)
+    std.sys.Stdio.eprintln("log size\t${db.log.end / 1000000} MB")
+}
+
+priv fn reopen(path: str, n: u64) needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, htap.log.LogError } {
+    let t = std.perf.now_ns()
+    let db = htap.db.open(path)?
+    defer htap.db.Db.close(move db)
+    line("restart: rebuild rows from log", n + n / 10 + 2000, std.perf.now_ns() - t)
+    let done: u64 = 0
+    for k in 0..n {
+        let .Some(r) = db.get(k) else { std.sys.Stdio.eprintln("LOST $k"); return }
+        assert r.title == "todo number $k"
+        if r.done { done += 1 }
+    }
+    assert done == n / 10
+    assert db.len() == n + 2000
+    std.sys.Stdio.eprintln("all ${db.len()} rows checked after restart")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try {
+            let n = std.num.parse_u64(args[1])?
+            work(args[0], n)?
+            reopen(args[0], n)?
+            0
+        } catch { _ => { std.sys.Stdio.eprintln("bench failed"); 1 } }
+    }
+}
