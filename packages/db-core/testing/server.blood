@@ -1,0 +1,44 @@
+/// Runs a real database server for tests, and kills it without warning.
+namespace db_testing
+
+pub linear struct Server { priv child: std.sys.IoChild, pub port: u16 }
+
+priv fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.local_port(fd)?
+}
+
+priv fn answers(port: u16) -> bool needs { std.sys.Net } {
+    try {
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        std.sys.Net.close_quiet(move fd)
+        true
+    } catch { _ => false }
+}
+
+/// Starts `program` on a free port with its log at `log`, and waits until it answers.
+pub fn start(program: str, log: str) -> Server
+    needs { std.sys.Process, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let port = free_port()?
+    let cmd = std.sys.command(program)
+    cmd.args = [log.clone(), "--port", "$port"]
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true })?
+    errdefer std.sys.IoChild.abort(move child)
+    for _ in 0..400 {
+        if answers(port) { return Server { child: move child, port } }
+        if child.try_wait()? is .Some(_) { break }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    fail std.sys.IoError { kind: .Invalid, path: "$program didn't start" }
+}
+
+pub fn Server.url(s: Server) -> str { "http://127.0.0.1:${s.port}" }
+
+pub fn Server.pid(s: Server) -> u64 { s.child.pid().to_u64() }
+
+/// `kill -9`: the server gets no chance to save anything.
+pub fn Server.kill(move s: Server) needs { std.sys.Process } {
+    let Server { child, .. } = move s
+    std.sys.IoChild.abort(move child)
+}

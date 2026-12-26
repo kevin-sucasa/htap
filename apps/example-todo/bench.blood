@@ -1,4 +1,4 @@
-/// `todo-bench LOG_FILE ROWS`: writes, reads, history queries and recovery in one process.
+/// Writes, reads, history queries and recovery in one process.
 /// Every commit is synced to disk before it counts. Answers are checked, not just timed.
 namespace todo.bench
 
@@ -146,14 +146,23 @@ priv fn reopen(path: str, n: u64) needs { std.sys.Fs, std.sys.Stdio }
     std.sys.Stdio.eprintln("all ${db.tables.count_todo()} rows checked after restart")
 }
 
+@derive(cli.Command)
+@cli.Command(name: "todo-bench", about: "Times writes, reads, history queries and recovery, and checks the answers")
+pub struct Bench {
+    @cli.Command(positional: true, help: "Where to write the log. It must not exist yet")
+    log: str
+    @cli.Command(short: "n", default: "1000000", help: "How many todos")
+    rows: u64
+}
+
+priv fn bench(b: Bench) -> u8 needs { std.sys.Host } {
+    try {
+        work(b.log, b.rows)?
+        reopen(b.log, b.rows)?
+        0
+    } catch { _ => { std.sys.Stdio.eprintln("bench failed"); 1 } }
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        let args = std.os.args()
-        try {
-            let n = std.num.parse_u64(args[1])?
-            work(args[0], n)?
-            reopen(args[0], n)?
-            0
-        } catch { _ => { std.sys.Stdio.eprintln("bench failed"); 1 } }
-    }
+    provide { std.sys.Host } { cli.run<Bench>({ b => bench(b) }) }
 }

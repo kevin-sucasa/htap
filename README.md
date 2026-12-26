@@ -5,6 +5,7 @@ A learning project: describe a database in HCL and get one built for it. One log
 ```
 packages/db-cli    the compiler: HCL -> checked model -> Blood server + Effect client
 packages/db-core   the log, value encoding and columns. Knows no table names
+  testing/         starts and kills real servers: crash and schema-change tests
 apps/example-todo  a todo app
 apps/example-shop  two tables, a two-field key, rules, deletes, group-by
 ```
@@ -24,11 +25,14 @@ Needs Blood 0.0.23, Clang 16+, Node 22.18+ and make.
 
 ```sh
 npm install
-make test              # compiler, storage, power-loss, SDK and schema-change tests
-make bench ROWS=1000000
+make test                   # compiler, storage, power-loss, kill -9, SDK and schema-change tests
+make bench ROWS=1000000     # inside one process
+make bench-sdk              # through HTTP and the Effect client
 bin/htap generate apps/example-todo
-bin/todo-server /tmp/todo.log 7070
+bin/todo-server todo.log --port 7070
 ```
+
+Everything is Blood except the tests of the generated Effect client, which have to run in TypeScript. `bin/with-server bin/todo-server COMMAND` gives any command a fresh server, with its address in `HTAP_URL`.
 
 ## What the schema supports
 

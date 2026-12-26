@@ -1,11 +1,12 @@
+// Tests the generated Effect client. Run it with `bin/with-server bin/shop-server npx vitest run apps/example-shop`.
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Db, layer } from "../generated/client.ts"
-import { startServer } from "../../../packages/db-core/testing/server.ts"
+
+const url = process.env.HTAP_URL!
 
 it.effect("the same compiler builds a different database", () =>
   Effect.gen(function* () {
-    const { url } = yield* Effect.acquireRelease(Effect.promise(() => startServer("shop")), (s) => Effect.promise(s.kill))
     yield* Effect.gen(function* () {
       const db = yield* Db
       const tag = <A, E extends { _tag: string }>(e: Effect.Effect<A, E>) => Effect.flip(e).pipe(Effect.map((x) => x._tag))

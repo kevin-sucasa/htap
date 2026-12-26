@@ -181,26 +181,30 @@ pub layer Live(path: str): shop.api.Api needs { std.sys.Fs, std.sys.Clock } fail
     }
 }
 
-/// `LOG_FILE PORT`
-pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        let args = std.os.args()
-        if args.len() != 2 {
-            std.sys.Stdio.eprintln("usage: shop-server LOG_FILE PORT")
-            return 2
+@derive(cli.Command)
+@cli.Command(name: "shop-server", about: "Serves the shop database over HTTP on 127.0.0.1")
+pub struct Serve {
+    @cli.Command(positional: true, help: "The log file. It's created if it doesn't exist")
+    log: str
+    @cli.Command(short: "p", default: "7070", help: "The port to listen on")
+    port: u16
+}
+
+priv fn serve(s: Serve) -> u8 needs { std.sys.Host } {
+    try {
+        provide { Live(s.log), shop.api.Api.Http.App } {
+            std.sys.Stdio.eprintln("ready on http://127.0.0.1:${s.port}")
+            http.serve(s.port)?
         }
-        try {
-            let port = std.num.parse_u64(args[1])?.to_u16()
-            provide { Live(args[0]), shop.api.Api.Http.App } {
-                std.sys.Stdio.eprintln("ready on http://127.0.0.1:$port")
-                http.serve(port)?
-            }
-            0
-        } catch {
-            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("htap: $kind: $path"); 1 }
-            db_core.log.LogError.Corrupt { at } => { std.sys.Stdio.eprintln("htap: the log is damaged at byte $at"); 1 }
-            db_core.log.LogError.Newer { at } => { std.sys.Stdio.eprintln("htap: the log has an entry this schema can't read, at byte $at. Nothing was changed."); 1 }
-            _ => { std.sys.Stdio.eprintln("htap: couldn't start"); 1 }
-        }
+        0
+    } catch {
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("htap: $kind: $path"); 1 }
+        db_core.log.LogError.Corrupt { at } => { std.sys.Stdio.eprintln("htap: the log is damaged at byte $at"); 1 }
+        db_core.log.LogError.Newer { at } => { std.sys.Stdio.eprintln("htap: the log has an entry this schema can't read, at byte $at. Nothing was changed."); 1 }
+        _ => { std.sys.Stdio.eprintln("htap: couldn't start"); 1 }
     }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } { cli.run<Serve>({ s => serve(s) }) }
 }

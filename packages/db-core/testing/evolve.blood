@@ -1,0 +1,93 @@
+/// Real data, then a changed schema. It fills a log with today's todo server, adds two columns,
+/// regenerates, rebuilds, and reads the old log back.
+namespace db_testing.evolve
+
+priv struct Wrong { what: str }
+
+priv fn call(s: db_testing.Server, op: str, body: str) -> str needs { http.Client } fails { http.ClientError } {
+    http.Client.execute(http.ClientRequest.post("${s.url()}/$op").with_json_body(body))?.text()?
+}
+
+/// Runs a command and shows its output only if it fails.
+priv fn sh(dir: str, words: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, Wrong } {
+    let cmd = std.sys.command(words[0])
+    cmd.args = [w.clone() for w in words.view_of()[1..words.len()]]
+    std.sys.in_dir(mut cmd, dir)
+    let out = std.sys.Process.run_status(cmd)?
+    if out.status is .Code(code) && code == 0 { return }
+    fail Wrong { what: "${std.text.join(words, " ")}\n${out.stdout}${out.stderr}" }
+}
+
+priv fn same(got: str, want: str) fails { Wrong } {
+    if got != want { fail Wrong { what: "got  $got\nwant $want" } }
+}
+
+priv fn evolve(root: str, work: str) needs { std.sys.Host, http.Client } fails { std.sys.IoError, http.ClientError, Wrong, std.Malformed } {
+    let log = "$work/log"
+    let old = "$root/bin/todo-server"
+    if true {
+        let s = db_testing.start(old, log)?
+        defer db_testing.Server.kill(move s)
+        let _ = call(s, "add_todo", r#"{"request":1,"args":{"id":1,"title":"milk","done":false}}"#)?
+        let _ = call(s, "complete_todo", r#"{"request":2,"args":{"id":1}}"#)?
+    }
+
+    let repo = "$work/repo"
+    std.sys.Fs.make_dir_all(repo)?
+    sh(root, ["cp", "-r", "packages", "apps", "workspace.blood", "package.lock", repo.clone()])?
+    let schema = "$repo/apps/example-todo/schema.htap.hcl"
+    let src = std.sys.Fs.read_text(schema)?
+    std.sys.write_text(schema, src
+        .replace("  done  = bool", "  done  = bool\n  priority = int\n  tag = optional(text)")
+        .replace("  primary_key = [self.id]", "  primary_key = [self.id]\n  default     = { priority = 3 }"))?
+    sh(repo, ["$root/bin/htap", "generate", "apps/example-todo"])?
+    sh(repo, ["blood", "build", "todo.server.main", "-o", "$work/new"])?
+
+    if true {
+        let s = db_testing.start("$work/new", log)?
+        defer db_testing.Server.kill(move s)
+        same(call(s, "todos", r#"{"at_least":0}"#)?, r#"[{"id":1,"title":"milk","done":true,"priority":3,"tag":null}]"#)?
+        let _ = call(s, "add_todo", r#"{"request":3,"args":{"id":2,"title":"eggs","done":false,"priority":9,"tag":"food"}}"#)?
+    }
+
+    // The old server must refuse the newer log, and leave it alone.
+    let before = std.sys.Fs.read(log)?
+    let cmd = std.sys.command(old)
+    cmd.args = [log.clone(), "--port", "1"]
+    std.sys.timeout(mut cmd, 5000000000)
+    let refused = std.sys.Process.run_status(cmd)?
+    if !refused.stderr.contains("can't read") { fail Wrong { what: "the old server accepted a newer log: ${refused.stderr}" } }
+    if std.sys.Fs.read(log)? != before { fail Wrong { what: "the old server changed a log it can't read" } }
+
+    let s = db_testing.start("$work/new", log)?
+    defer db_testing.Server.kill(move s)
+    let past = call(s, "todo_timeline", r#"{"at_least":3,"args":{"id":2}}"#)?
+    if !past.contains(r#""change":"insert","id":2,"title":"eggs","done":false,"priority":9,"tag":"food""#) { fail Wrong { what: past } }
+}
+
+@derive(cli.Command)
+@cli.Command(name: "evolve", about: "Checks that a log survives a schema change")
+pub struct Evolve {
+    @cli.Command(positional: true, help: "The repository, as a full path. Build it first")
+    root: str
+}
+
+priv fn run(e: Evolve) -> u8 needs { std.sys.Host, http.Client } {
+    try {
+        let dir = std.test.TempDir.with_prefix("htap-evolve-")?
+        defer std.test.TempDir.close_quiet(move dir)
+        evolve(e.root, dir.path())?
+        std.sys.Stdio.eprintln("ok: old rows read with the new schema, new rows refused by the old server")
+        0
+    } catch {
+        Wrong { what } => { std.sys.Stdio.eprintln(what); 1 }
+        _ => { std.sys.Stdio.eprintln("evolve: a file or a request failed"); 1 }
+    }
+}
+
+pub fn main() -> u8 {
+    let config = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(config) } {
+        cli.run<Evolve>({ e => run(e) })
+    }
+}

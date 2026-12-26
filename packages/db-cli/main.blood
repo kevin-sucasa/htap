@@ -1,5 +1,20 @@
-/// `htap generate [DIR]` turns DIR/schema.htap.hcl into code. `htap check` only reports problems.
+/// The `htap` command.
 namespace db_cli
+
+@derive(cli.Command)
+@cli.Command(name: "htap", about: "Turns schema.htap.hcl into a Blood server and an Effect client")
+pub enum Htap {
+    @cli.Command(help: "Check the schema and write the generated code")
+    Generate {
+        @cli.Command(positional: true, default: ".", help: "The folder that holds schema.htap.hcl")
+        dir: str
+    }
+    @cli.Command(help: "Report problems without writing anything")
+    Check {
+        @cli.Command(positional: true, default: ".", help: "The folder that holds schema.htap.hcl")
+        dir: str
+    }
+}
 
 priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
 
@@ -81,15 +96,20 @@ priv fn run(dir: str, write: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fai
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        let args = std.os.args()
-        if args.is_empty() || args.len() > 2 || (args[0] != "generate" && args[0] != "check") {
-            say("usage: htap generate|check [DIR]")
-            return 2
-        }
-        try { run(if args.len() == 2 { args[1] } else { "." }, args[0] == "generate")? } catch {
-            std.sys.IoError { kind, path } => { say("htap: $kind: $path"); 1 }
-            std.Malformed { .. } => { say("htap: a file isn't valid UTF-8"); 1 }
-            std.json.Bad { .. } => { say("htap: schema.json is damaged. Restore it from version control: it holds the numbers your log uses."); 1 }
-        }
+        cli.run<Htap>({ command =>
+            let (dir, write) = match command { .Generate(dir) => (dir.clone(), true), .Check(dir) => (dir.clone(), false) }
+            try { run(dir, write)? } catch {
+                std.sys.IoError { kind, path } => { say("htap: $kind: $path"); 1 }
+                std.Malformed { .. } => { say("htap: a file isn't valid UTF-8"); 1 }
+                std.json.Bad { .. } => { say("htap: schema.json is damaged. Restore it from version control: it holds the numbers your log uses."); 1 }
+            }
+        })
     }
+}
+
+test "the command line" {
+    assert cli.parse<Htap>(["generate"])? is .Generate(dir) && dir == "."
+    assert cli.parse<Htap>(["check", "apps/x"])? is .Check(dir) && dir == "apps/x"
+    let typo: Option<Htap> = try cli.parse<Htap>(["genrate"])
+    assert typo is .None
 }
