@@ -14,11 +14,11 @@ Every package has the same shape:
 
 ```
 src/main.blood   the entry point. db-core has none: it's a library, with nothing to run
-src/module/      what the package is for
-src/platform/    what that work stands on
+src/module/      what the package is for, one folder per feature: module/log/log.blood
+src/platform/    what that work stands on, one folder per part: platform/codec/codec.blood
 ```
 
-In each app you write `schema.htap.hcl` and `src/module/handlers.blood`, one function per operation. The rest is generated into `src/platform/generated`. Commit `schema.json` too: it holds the table and column numbers your log uses.
+In each app you write `schema.htap.hcl` and `src/module/handlers/handlers.blood`, one function per operation. The rest is generated into `src/platform/generated`. Commit `schema.json` too: it holds the table and column numbers your log uses.
 
 ## Run it
 

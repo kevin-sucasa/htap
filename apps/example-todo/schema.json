@@ -2,7 +2,7 @@
   "format": 1,
   "database": "todo",
   "blood_out": "src/platform/generated",
-  "handlers": "src/module/handlers.blood",
+  "handlers": "src/module/handlers/handlers.blood",
   "ts_out": "src/platform/generated/client.ts",
   "shapes": [
     {

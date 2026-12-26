@@ -1,7 +1,7 @@
 database todo {
   target blood {
     out      = "src/platform/generated"
-    handlers = "src/module/handlers.blood"
+    handlers = "src/module/handlers/handlers.blood"
   }
   target typescript { out = "src/platform/generated/client.ts" }
 }
