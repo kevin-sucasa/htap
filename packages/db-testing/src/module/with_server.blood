@@ -1,0 +1,16 @@
+/// Gives a command in any language a fresh database to test against.
+namespace db_testing.with_server
+
+/// Runs `command` with the address of a new `server` in HTAP_URL. Returns the command's exit code.
+pub fn run(server: str, command: Vec<str>) -> u8 needs { std.sys.Host } fails { std.sys.IoError } {
+    let dir = std.test.TempDir.with_prefix("htap-")?
+    defer std.test.TempDir.close_quiet(move dir)
+    let s = db_testing.start(server, dir.join("log")?)?
+    defer db_testing.Server.kill(move s)
+    let cmd = std.sys.command("env")
+    cmd.args = ["HTAP_URL=${s.url()}"]
+    for a in command { cmd.args.push(a.clone()) }
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    match std.sys.Process.run_status(cmd)?.status { .Code(code) => code, _ => 1 }
+}

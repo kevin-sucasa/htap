@@ -1,0 +1,15 @@
+/// What the command prints.
+namespace db_cli.report
+
+pub fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
+
+pub fn count(n: u64, one: str, many: str) -> str { "$n ${if n == 1 { one.clone() } else { many.clone() }}" }
+
+/// The problem, its place and the line it's on, with a mark under it.
+pub fn show(file: str, src: str, p: db_cli.hcl.Problem) -> str {
+    let lines = src.split("\n")
+    let line = if p.at.line <= lines.len() { lines[p.at.line - 1].clone() } else { "" }
+    let pad = std.bytes.Bytes.new()
+    for _ in 1..p.at.col { pad.push_byte(' ') }
+    "$file:${p.at.line}:${p.at.col}: ${p.message}\n    $line\n    ${pad.to_str() ?? ""}^"
+}

@@ -1,0 +1,33 @@
+/// Tools for testing against real servers.
+namespace db_testing
+
+@derive(cli.Command)
+@cli.Command(name: "db-testing", about: "Tests against real database servers")
+pub enum Testing {
+    @cli.Command(help: "Run a command against a fresh server. Its address is in HTAP_URL")
+    WithServer {
+        @cli.Command(positional: true, help: "The server to start, such as bin/todo-server")
+        server: str
+        @cli.Command(positional: true, trailing_var_arg: true, help: "The command to run, and its arguments")
+        command: Vec<str>
+    }
+    @cli.Command(help: "Check that a log survives a schema change")
+    Evolve {
+        @cli.Command(positional: true, help: "The repository, as a full path. Build it first")
+        root: str
+    }
+}
+
+pub fn main() -> u8 {
+    let config = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(config) } {
+        cli.run<Testing>({ t =>
+            match t {
+                .WithServer { server, command } => try { db_testing.with_server.run(server, command)? } catch {
+                    std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("db-testing: $kind: $path"); 1 }
+                },
+                .Evolve(root) => db_testing.evolve.run(root),
+            }
+        })
+    }
+}

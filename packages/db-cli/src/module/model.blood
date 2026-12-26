@@ -61,6 +61,8 @@ pub struct Model {
     pub format: u32
     pub database: str
     pub blood_out: str
+    /// Where the handlers are, from the schema's folder
+    pub handlers: str = "handlers.blood"
     pub ts_out: Option<str>
     pub shapes: Vec<Shape>
     pub tables: Vec<Table>

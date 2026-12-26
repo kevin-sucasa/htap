@@ -1,7 +1,7 @@
-// Tests the generated Effect client. Run it with `bin/with-server bin/todo-server npx vitest run apps/example-todo`.
+// Tests the generated Effect client. Run it with `bin/db-testing with-server bin/todo-server npx vitest run apps/example-todo`.
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Db, layer } from "../generated/client.ts"
+import { Db, layer } from "../src/platform/generated/client.ts"
 
 const todos = [
   { id: 1, title: "milk", done: false },

@@ -1,0 +1,25 @@
+/// The files a schema turns into.
+namespace db_cli.files
+
+/// The last `schema.json`, if there is one.
+pub fn read_lock(path: str) -> Option<db_cli.model.Model> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    if !std.sys.Fs.exists(path)? { return .None }
+    .Some(std.json.decode<db_cli.model.Model>(std.sys.Fs.read_text(path)?)?)
+}
+
+pub fn write(dir: str, files: db_cli.generate.Files) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let m = files.model.clone()
+    let lock_path = std.path.join(dir, "schema.json")
+    let out = std.path.join(dir, m.blood_out)
+    std.sys.Fs.make_dir_all(out)?
+    std.sys.write_text(std.path.join(out, "api.blood"), files.api)?
+    std.sys.write_text(std.path.join(out, "store.blood"), files.store)?
+    std.sys.write_text(std.path.join(out, "server.blood"), files.server)?
+    if m.ts_out is .Some(t) {
+        let path = std.path.join(dir, t)
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        std.sys.write_text(path, files.client)?
+    }
+    // Last, so an interrupted run never saves numbers the code doesn't have.
+    std.sys.write_text(lock_path, files.lock)?
+}

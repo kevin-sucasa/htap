@@ -1,6 +1,9 @@
 database shop {
-  target blood      { out = "generated" }
-  target typescript { out = "generated/client.ts" }
+  target blood {
+    out      = "src/platform/generated"
+    handlers = "src/module/handlers.blood"
+  }
+  target typescript { out = "src/platform/generated/client.ts" }
 }
 
 schema item {

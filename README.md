@@ -3,21 +3,22 @@
 A learning project: describe a database in HCL and get one built for it. One log feeds two engines. OLTP tables hold what's true now, OLAP histories hold everything that ever happened.
 
 ```
-packages/db-cli    the compiler: HCL -> checked model -> Blood server + Effect client
-packages/db-core   the log, value encoding and columns. Knows no table names
-  testing/         starts and kills real servers: crash and schema-change tests
-apps/example-todo  a todo app
-apps/example-shop  two tables, a two-field key, rules, deletes, group-by
+packages/db-cli      the compiler: HCL -> checked model -> Blood server + Effect client
+packages/db-core     the log, value encoding and columns. Knows no table names
+packages/db-testing  starts and kills real servers: crash and schema-change tests
+apps/example-todo    a todo app
+apps/example-shop    two tables, a two-field key, rules, deletes, group-by
 ```
 
-In each app you write two files, and the rest is generated:
+Every package has the same shape:
 
 ```
-schema.htap.hcl    data, tables, histories and the API
-handlers.blood     one function per operation
-schema.json        generated, but commit it: it holds the table and column numbers your log uses
-generated/         Blood types, storage and server, and the Effect client
+src/main.blood   the entry point. db-core has none: it's a library, with nothing to run
+src/module/      what the package is for
+src/platform/    what that work stands on
 ```
+
+In each app you write `schema.htap.hcl` and `src/module/handlers.blood`, one function per operation. The rest is generated into `src/platform/generated`. Commit `schema.json` too: it holds the table and column numbers your log uses.
 
 ## Run it
 
@@ -32,7 +33,7 @@ bin/htap generate apps/example-todo
 bin/todo-server todo.log --port 7070
 ```
 
-Everything is Blood except the tests of the generated Effect client, which have to run in TypeScript. `bin/with-server bin/todo-server COMMAND` gives any command a fresh server, with its address in `HTAP_URL`.
+Everything is Blood except the tests of the generated Effect client, which have to run in TypeScript. `bin/db-testing with-server bin/todo-server COMMAND` gives any command a fresh server, with its address in `HTAP_URL`.
 
 ## What the schema supports
 

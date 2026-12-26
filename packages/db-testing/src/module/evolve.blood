@@ -41,7 +41,7 @@ priv fn evolve(root: str, work: str) needs { std.sys.Host, http.Client } fails {
         .replace("  done  = bool", "  done  = bool\n  priority = int\n  tag = optional(text)")
         .replace("  primary_key = [self.id]", "  primary_key = [self.id]\n  default     = { priority = 3 }"))?
     sh(repo, ["$root/bin/htap", "generate", "apps/example-todo"])?
-    sh(repo, ["blood", "build", "todo.server.main", "-o", "$work/new"])?
+    sh(repo, ["blood", "build", "todo.main", "-o", "$work/new"])?
 
     if true {
         let s = db_testing.start("$work/new", log)?
@@ -65,29 +65,16 @@ priv fn evolve(root: str, work: str) needs { std.sys.Host, http.Client } fails {
     if !past.contains(r#""change":"insert","id":2,"title":"eggs","done":false,"priority":9,"tag":"food""#) { fail Wrong { what: past } }
 }
 
-@derive(cli.Command)
-@cli.Command(name: "evolve", about: "Checks that a log survives a schema change")
-pub struct Evolve {
-    @cli.Command(positional: true, help: "The repository, as a full path. Build it first")
-    root: str
-}
-
-priv fn run(e: Evolve) -> u8 needs { std.sys.Host, http.Client } {
+/// Returns the exit code.
+pub fn run(root: str) -> u8 needs { std.sys.Host, http.Client } {
     try {
         let dir = std.test.TempDir.with_prefix("htap-evolve-")?
         defer std.test.TempDir.close_quiet(move dir)
-        evolve(e.root, dir.path())?
+        evolve(root, dir.path())?
         std.sys.Stdio.eprintln("ok: old rows read with the new schema, new rows refused by the old server")
         0
     } catch {
         Wrong { what } => { std.sys.Stdio.eprintln(what); 1 }
         _ => { std.sys.Stdio.eprintln("evolve: a file or a request failed"); 1 }
-    }
-}
-
-pub fn main() -> u8 {
-    let config = http.ClientReactorConfig.default().with_allow_http(true).with_allow_private_ips(true)
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Reactor(config) } {
-        cli.run<Evolve>({ e => run(e) })
     }
 }

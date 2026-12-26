@@ -1,0 +1,4 @@
+/// Serves the todo database: `todo-server LOG --port 7070`.
+namespace todo
+
+pub fn main() -> u8 { todo.server.main() }

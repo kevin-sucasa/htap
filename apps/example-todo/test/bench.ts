@@ -1,6 +1,6 @@
-// Times the generated Effect client. Run it with `bin/with-server bin/todo-server node apps/example-todo/test/bench.ts`.
+// Times the generated Effect client. Run it with `bin/db-testing with-server bin/todo-server node apps/example-todo/test/bench.ts`.
 import { Effect } from "effect"
-import { Db, layer } from "../generated/client.ts"
+import { Db, layer } from "../src/platform/generated/client.ts"
 
 const spread = (ms: number[]) => { ms.sort((a, b) => a - b); return `p50 ${(ms[ms.length >> 1]! * 1000).toFixed(0)} us, p99 ${(ms[Math.floor(ms.length * 0.99)]! * 1000).toFixed(0)} us` }
 const timed = <A, E, R>(n: number, concurrency: number, f: (i: number) => Effect.Effect<A, E, R>) => Effect.gen(function* () {

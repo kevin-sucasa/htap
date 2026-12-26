@@ -1,8 +1,9 @@
 {
   "format": 1,
   "database": "shop",
-  "blood_out": "generated",
-  "ts_out": "generated/client.ts",
+  "blood_out": "src/platform/generated",
+  "handlers": "src/module/handlers.blood",
+  "ts_out": "src/platform/generated/client.ts",
   "shapes": [
     {
       "name": "item",

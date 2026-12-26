@@ -1,0 +1,4 @@
+/// Serves the shop database: `shop-server LOG --port 7070`.
+namespace shop
+
+pub fn main() -> u8 { shop.server.main() }

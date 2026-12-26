@@ -384,10 +384,13 @@ priv fn Checker.settings(mut c: Checker, body: db_cli.hcl.Body) {
         c.attrs(b.body, [])
         for t in b.body.blocks {
             if t.words.len() != 2 || t.words[0] != "target" { c.bad(t.at, "expected `target blood` or `target typescript`"); continue }
-            c.attrs(t.body, ["out"])
+            c.attrs(t.body, if t.words[1] == "blood" { ["out", "handlers"] } else { ["out"] })
             c.no_blocks(t.body, "target")
             let out = match c.need(t, "out") { .Some(e) => c.text(e, "`out`"), .None => "" }
-            if t.words[1] == "blood" { c.m.blood_out = out } else if t.words[1] == "typescript" { c.m.ts_out = .Some(out) } else {
+            if t.words[1] == "blood" {
+                c.m.blood_out = out
+                if attr(t.body, "handlers") is .Some(e) { c.m.handlers = c.text(e, "`handlers`") }
+            } else if t.words[1] == "typescript" { c.m.ts_out = .Some(out) } else {
                 c.bad(t.at, "unknown target `${t.words[1]}`${near(t.words[1], ["blood", "typescript"])}")
             }
         }
@@ -419,7 +422,7 @@ pub struct Checked { pub model: db_cli.model.Model, pub problems: Vec<db_cli.hcl
 pub fn check(body: db_cli.hcl.Body, before: Option<db_cli.model.Model>) -> Checked {
     let next: u32 = 1
     if before is .Some(m) { next = m.next_table }
-    let c = Checker { problems: [], m: db_cli.model.Model { format: db_cli.model.FORMAT, database: "", blood_out: "", ts_out: .None, shapes: [], tables: [], histories: [], failures: [], operations: [], next_table: next } }
+    let c = Checker { problems: [], m: db_cli.model.Model { format: db_cli.model.FORMAT, database: "", blood_out: "", handlers: "handlers.blood", ts_out: .None, shapes: [], tables: [], histories: [], failures: [], operations: [], next_table: next } }
     for a in body.attrs { c.bad(a.at, "`${a.key}` must be inside a block") }
     c.settings(body)
     for b in body.blocks {

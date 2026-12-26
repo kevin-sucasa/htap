@@ -1,0 +1,37 @@
+/// The `htap` command.
+namespace db_cli
+
+@derive(cli.Command)
+@cli.Command(name: "htap", about: "Turns schema.htap.hcl into a Blood server and an Effect client")
+pub enum Htap {
+    @cli.Command(help: "Check the schema and write the generated code")
+    Generate {
+        @cli.Command(positional: true, default: ".", help: "The folder that holds schema.htap.hcl")
+        dir: str
+    }
+    @cli.Command(help: "Report problems without writing anything")
+    Check {
+        @cli.Command(positional: true, default: ".", help: "The folder that holds schema.htap.hcl")
+        dir: str
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        cli.run<Htap>({ command =>
+            let (dir, write) = match command { .Generate(dir) => (dir.clone(), true), .Check(dir) => (dir.clone(), false) }
+            try { db_cli.generate.run(dir, write)? } catch {
+                std.sys.IoError { kind, path } => { db_cli.report.say("htap: $kind: $path"); 1 }
+                std.Malformed { .. } => { db_cli.report.say("htap: a file isn't valid UTF-8"); 1 }
+                std.json.Bad { .. } => { db_cli.report.say("htap: schema.json is damaged. Restore it from version control: it holds the numbers your log uses."); 1 }
+            }
+        })
+    }
+}
+
+test "the command line" {
+    assert cli.parse<Htap>(["generate"])? is .Generate(dir) && dir == "."
+    assert cli.parse<Htap>(["check", "apps/x"])? is .Check(dir) && dir == "apps/x"
+    let typo: Option<Htap> = try cli.parse<Htap>(["genrate"])
+    assert typo is .None
+}

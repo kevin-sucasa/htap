@@ -17,9 +17,9 @@ const START: str = """
 /// The problems in `src`, as `line:col message`.
 fn problems(src: str, lock: Option<db_cli.model.Model>) -> Vec<str> {
     try {
-        let _ = db_cli.compile(src, lock)?
+        let _ = db_cli.generate.compile(src, lock)?
         []
-    } catch { db_cli.Problems { all } => ["${p.at.line}:${p.at.col} ${p.message}" for p in all] }
+    } catch { db_cli.generate.Problems { all } => ["${p.at.line}:${p.at.col} ${p.message}" for p in all] }
 }
 
 fn refuses(src: str, expected: str) -> bool {
@@ -30,7 +30,7 @@ fn refuses(src: str, expected: str) -> bool {
 }
 
 fn after(old: str, new: str) -> Vec<str> {
-    try { problems(new, .Some(db_cli.compile(old, .None)?.model)) } catch { db_cli.Problems { .. } => ["the first schema is wrong"] }
+    try { problems(new, .Some(db_cli.generate.compile(old, .None)?.model)) } catch { db_cli.generate.Problems { .. } => ["the first schema is wrong"] }
 }
 
 test "syntax errors name the place" {
@@ -77,19 +77,24 @@ test "stored rows limit what can change" {
 }
 
 test "column numbers are never reused" {
-    let one = db_cli.compile(START, .None)?.model
-    let two = db_cli.compile(START.replace("name = text", "other = optional(text)"), .Some(one))?.model
-    let three = db_cli.compile(START.replace("name = text", "name = optional(text)"), .Some(two))?.model
+    let one = db_cli.generate.compile(START, .None)?.model
+    let two = db_cli.generate.compile(START.replace("name = text", "other = optional(text)"), .Some(one))?.model
+    let three = db_cli.generate.compile(START.replace("name = text", "name = optional(text)"), .Some(two))?.model
     let t = three.table("t")
     assert t is .Some(x) && [l.columns[1].id for l in x.layouts] == [2u32, 3u32, 4u32]
     // The same schema again adds nothing.
-    assert db_cli.compile(START.replace("name = text", "name = optional(text)"), .Some(three.clone()))?.model == three
+    assert db_cli.generate.compile(START.replace("name = text", "name = optional(text)"), .Some(three.clone()))?.model == three
 }
 
 test "a dropped table keeps its number" {
-    let one = db_cli.compile(START, .None)?.model
-    let two = db_cli.compile(START.replace("table t", "table u"), .Some(one))?.model
+    let one = db_cli.generate.compile(START, .None)?.model
+    let two = db_cli.generate.compile(START.replace("table t", "table u"), .Some(one))?.model
     let u = two.table("u")
     assert u is .Some(x) && x.id == 2
     assert [t.name.clone() for t in two.tables if t.dropped] == ["t"]
+}
+
+test "a schema says where its handlers are" {
+    assert db_cli.generate.compile(START, .None)?.model.handlers == "handlers.blood"
+    assert db_cli.generate.compile(START.replace("out = \"g\"", "out = \"g\"\n handlers = \"src/h.blood\"").replace("{ target", "{\n target").replace("} }", "}\n}"), .None)?.model.handlers == "src/h.blood"
 }

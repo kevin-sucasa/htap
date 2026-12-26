@@ -1,7 +1,7 @@
-// Tests the generated Effect client. Run it with `bin/with-server bin/shop-server npx vitest run apps/example-shop`.
+// Tests the generated Effect client. Run it with `bin/db-testing with-server bin/shop-server npx vitest run apps/example-shop`.
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Db, layer } from "../generated/client.ts"
+import { Db, layer } from "../src/platform/generated/client.ts"
 
 const url = process.env.HTAP_URL!
 

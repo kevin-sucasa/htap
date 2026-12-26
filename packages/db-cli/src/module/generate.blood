@@ -1,0 +1,50 @@
+/// The whole job: read a schema, check it, and write the code it describes.
+namespace db_cli.generate
+
+pub struct Files { pub api: str, pub store: str, pub server: str, pub client: str, pub lock: str, pub model: db_cli.model.Model }
+
+/// Everything `generate` writes, or every problem found. `lock` is the last `schema.json`.
+pub fn compile(src: str, lock: Option<db_cli.model.Model>) -> Files fails { Problems } {
+    let body = try { db_cli.hcl.parse(src)? } catch { p => fail Problems { all: [p] } }
+    let c = db_cli.check.check(body, lock)
+    if !c.problems.is_empty() { fail Problems { all: c.problems } }
+    Files {
+        api: db_cli.emit_blood.api(c.model)
+        store: db_cli.emit_blood.store(c.model)
+        server: db_cli.emit_blood.server(c.model)
+        client: db_cli.emit_ts.client(c.model)
+        lock: "${std.json.encode_pretty(c.model)}\n"
+        model: c.model
+    }
+}
+
+pub struct Problems { pub all: Vec<db_cli.hcl.Problem> }
+
+/// Compiles DIR/schema.htap.hcl and says what it found. Returns the exit code.
+pub fn run(dir: str, write: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let file = std.path.join(dir, "schema.htap.hcl")
+    let src = std.sys.Fs.read_text(file)?
+    let lock_path = std.path.join(dir, "schema.json")
+    let lock = db_cli.files.read_lock(lock_path)?
+    if lock is .Some(m) {
+        if m.format != db_cli.model.FORMAT { db_cli.report.say("$lock_path was written by another version of htap"); return 1 }
+    }
+    let files = try { compile(src, lock)? } catch {
+        Problems { all } => {
+            for p in all { db_cli.report.say(db_cli.report.show(file, src, p)) }
+            db_cli.report.say("${db_cli.report.count(all.len(), "problem", "problems")}; nothing was written")
+            return 1
+        }
+    }
+    let m = files.model.clone()
+    if write { db_cli.files.write(dir, files)? }
+    let live = [t.name.clone() for t in m.tables if !t.dropped]
+    db_cli.report.say("${m.database}: ${db_cli.report.count(live.len(), "table", "tables")}, ${db_cli.report.count(m.histories.len(), "history", "histories")}, ${db_cli.report.count(m.operations.len(), "operation", "operations")}")
+    let handlers = try { std.sys.Fs.read_text(std.path.join(dir, m.handlers))? } catch { _ => "" }
+    let missing = [db_cli.emit_blood.signature(m, o) for o in m.operations if !handlers.contains("pub fn ${o.name}(")]
+    if !missing.is_empty() {
+        db_cli.report.say("\nStill to write in ${std.path.join(dir, m.handlers)} (namespace ${m.database}.handlers):")
+        for s in missing { db_cli.report.say("  $s") }
+    }
+    0
+}
