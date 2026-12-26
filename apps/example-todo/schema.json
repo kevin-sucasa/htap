@@ -1,0 +1,226 @@
+{
+  "format": 1,
+  "database": "todo",
+  "blood_out": "generated",
+  "ts_out": "generated/client.ts",
+  "shapes": [
+    {
+      "name": "todo",
+      "fields": [
+        {
+          "name": "id",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        },
+        {
+          "name": "title",
+          "kind": {
+            "base": "text",
+            "optional": false,
+            "min": 1,
+            "max": 200
+          }
+        },
+        {
+          "name": "done",
+          "kind": {
+            "base": "bool",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "todo_history",
+      "fields": [
+        {
+          "name": "lsn",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "at",
+          "kind": {
+            "base": "time",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "change",
+          "kind": {
+            "base": "text",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "id",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        },
+        {
+          "name": "title",
+          "kind": {
+            "base": "text",
+            "optional": false,
+            "min": 1,
+            "max": 200
+          }
+        },
+        {
+          "name": "done",
+          "kind": {
+            "base": "bool",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "complete_todo_args",
+      "fields": [
+        {
+          "name": "id",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "todo_timeline_args",
+      "fields": [
+        {
+          "name": "id",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "id": 1,
+      "name": "todo",
+      "shape": "todo",
+      "key": [
+        "id"
+      ],
+      "defaults": [],
+      "layouts": [
+        {
+          "id": 1,
+          "columns": [
+            {
+              "id": 1,
+              "name": "id",
+              "base": "int",
+              "optional": false
+            },
+            {
+              "id": 2,
+              "name": "title",
+              "base": "text",
+              "optional": false
+            },
+            {
+              "id": 3,
+              "name": "done",
+              "base": "bool",
+              "optional": false
+            }
+          ]
+        }
+      ],
+      "next_column": 4,
+      "dropped": false
+    }
+  ],
+  "histories": [
+    {
+      "name": "todo_history",
+      "table": "todo"
+    }
+  ],
+  "failures": [
+    {
+      "name": "todo_exists",
+      "http": 409
+    },
+    {
+      "name": "todo_not_found",
+      "http": 404
+    }
+  ],
+  "operations": [
+    {
+      "name": "add_todo",
+      "mutation": true,
+      "source": "oltp",
+      "args": "todo",
+      "returns": null,
+      "fails": [
+        "todo_exists"
+      ]
+    },
+    {
+      "name": "complete_todo",
+      "mutation": true,
+      "source": "oltp",
+      "args": "complete_todo_args",
+      "returns": null,
+      "fails": [
+        "todo_not_found"
+      ]
+    },
+    {
+      "name": "todos",
+      "mutation": false,
+      "source": "oltp",
+      "args": null,
+      "returns": {
+        "list": true,
+        "shape": "todo"
+      },
+      "fails": []
+    },
+    {
+      "name": "todo_timeline",
+      "mutation": false,
+      "source": "todo_history",
+      "args": "todo_timeline_args",
+      "returns": {
+        "list": true,
+        "shape": "todo_history"
+      },
+      "fails": []
+    }
+  ],
+  "next_table": 2
+}

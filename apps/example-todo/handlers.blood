@@ -1,0 +1,21 @@
+/// The logic behind schema.htap.hcl. Everything else here is generated.
+namespace todo.handlers
+
+pub fn add_todo(mut tx: todo.store.Tables, args: todo.api.Todo) fails { todo.api.TodoExists } {
+    if !tx.insert_todo(args) { fail todo.api.TodoExists {} }
+}
+
+pub fn complete_todo(mut tx: todo.store.Tables, args: todo.api.CompleteTodoArgs) fails { todo.api.TodoNotFound } {
+    let .Some(row) = tx.get_todo(args.id) else { fail todo.api.TodoNotFound {} }
+    let _ = tx.update_todo(todo.api.Todo { done: true, ..row })
+}
+
+pub fn todos(tables: todo.store.Tables) -> Vec<todo.api.Todo> { tables.all_todo() }
+
+/// Scans one column for the id, then puts together only the rows that match.
+pub fn todo_timeline(history: todo.store.TodoHistoryColumns, args: todo.api.TodoTimelineArgs) -> Vec<todo.api.TodoHistory> {
+    let out: Vec<todo.api.TodoHistory> = []
+    let ids = history.id.view_of()
+    for i in 0..ids.len() { if ids[i] == args.id { out.push(history.row(i)) } }
+    out
+}

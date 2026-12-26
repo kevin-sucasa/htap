@@ -1,0 +1,5 @@
+Package {
+    name: "db-cli"
+    version: "0.1.0"
+    entry: "db_cli.main"
+}

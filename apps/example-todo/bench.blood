@@ -1,0 +1,159 @@
+/// `todo-bench LOG_FILE ROWS`: writes, reads, history queries and recovery in one process.
+/// Every commit is synced to disk before it counts. Answers are checked, not just timed.
+namespace todo.bench
+
+const BATCH: u64 = 1000
+
+priv fn line(name: str, n: u64, ns: u64) needs { std.sys.Stdio } {
+    let rate = if ns == 0 { 0.0 } else { n.to_f64() * 1000000000.0 / ns.to_f64() }
+    std.sys.Stdio.eprintln("$name\t$n\t${ns / 1000} us\t${rate.to_u64()} /s")
+}
+
+priv fn spread(name: str, mut ns: Vec<u64>) needs { std.sys.Stdio } {
+    ns.sort()
+    std.sys.Stdio.eprintln("$name\tp50 ${ns[ns.len() / 2] / 1000} us\tp99 ${ns[ns.len() * 99 / 100] / 1000} us")
+}
+
+/// Visits ids 1 to n in a scattered order: 7,368,787 is prime, so no id repeats when n isn't a multiple of it.
+priv fn scatter(i: u64, n: u64) -> i64 { (i * 7368787 % n).to_i64() + 1 }
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }
+
+priv fn count_updates(h: todo.store.TodoHistoryColumns) -> u64 {
+    let n: u64 = 0
+    for k in h.change { if k == db_core.log.UPDATE { n += 1 } }
+    n
+}
+
+/// Joins each completion to the insert of the same todo. Returns how many, and the total time between.
+priv fn finish_time(h: todo.store.TodoHistoryColumns) -> (u64, i64) {
+    let made: Map<i64, i64> = Map.with_capacity(h.len())
+    let finished: u64 = 0
+    let total: i64 = 0
+    let ids = h.id.view_of()
+    let ats = h.at.view_of()
+    for i in 0..ids.len() {
+        if h.change[i] == db_core.log.INSERT { made.insert(ids[i], ats[i]) } else if h.done[i] {
+            if made.lookup(ids[i]) is .Some(t) {
+                finished += 1
+                total += ats[i] - t
+            }
+        }
+    }
+    (finished, total)
+}
+
+/// Uses the same generated tables and commit path as the server, without the network.
+priv fn work(path: str, n: u64) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio }
+    fails { std.sys.IoError, db_core.log.LogError, todo.store.BrokenRule } {
+    let db = todo.store.open(path)?
+    defer todo.store.Db.close(move db)
+    let ups = n / 10
+
+    let t = std.perf.now_ns()
+    let i: u64 = 0
+    while i < n {
+        db.begin(now_ms())
+        for k in i..std.num.min(i + BATCH, n) {
+            assert db.tables.insert_todo(todo.api.Todo { id: k.to_i64() + 1, title: "todo number $k", done: false })
+        }
+        let _ = db.commit(i)?
+        i += BATCH
+    }
+    line("insert, 1000 per commit", n, std.perf.now_ns() - t)
+
+    t = std.perf.now_ns()
+    i = 0
+    while i < ups {
+        db.begin(now_ms())
+        for k in i..std.num.min(i + BATCH, ups) {
+            let done = try todo.handlers.complete_todo(mut db.tables, todo.api.CompleteTodoArgs { id: scatter(k, n) })
+            assert done.is_ok()
+        }
+        let _ = db.commit(i)?
+        i += BATCH
+    }
+    line("update, 1000 per commit", ups, std.perf.now_ns() - t)
+
+    t = std.perf.now_ns()
+    let found: u64 = 0
+    for k in 0..n { if db.tables.get_todo(scatter(k, n)) is .Some(r) { found += r.title.len() } }
+    line("read by id", n, std.perf.now_ns() - t)
+    assert found > n
+
+    t = std.perf.now_ns()
+    db.catch_up()?
+    line("history: load from log", n + ups, std.perf.now_ns() - t)
+    assert db.history.todo_history.len() == n + ups
+    assert db.history.applied == db.log.lsn
+
+    let took: Vec<u64> = []
+    for _ in 0..20 {
+        t = std.perf.now_ns()
+        assert count_updates(db.history.todo_history) == ups
+        took.push(std.perf.now_ns() - t)
+    }
+    spread("history: count updates", mut took)
+    took = []
+    for k in 0..20 {
+        t = std.perf.now_ns()
+        assert todo.handlers.todo_timeline(db.history.todo_history, todo.api.TodoTimelineArgs { id: scatter(k, n) }).len() == 2
+        took.push(std.perf.now_ns() - t)
+    }
+    spread("history: one todo's timeline", mut took)
+    took = []
+    for _ in 0..5 {
+        t = std.perf.now_ns()
+        assert finish_time(db.history.todo_history).0 == ups
+        took.push(std.perf.now_ns() - t)
+    }
+    spread("history: time-to-finish join", mut took)
+
+    let writes: Vec<u64> = []
+    let fresh: Vec<u64> = []
+    let start = std.perf.now_ns()
+    for k in 1..=2000 {
+        t = std.perf.now_ns()
+        db.begin(now_ms())
+        assert db.tables.insert_todo(todo.api.Todo { id: (n + k).to_i64(), title: "single", done: false })
+        let lsn = db.commit(k)?
+        writes.push(std.perf.now_ns() - t)
+        t = std.perf.now_ns()
+        db.catch_up()?
+        assert db.history.applied == lsn
+        fresh.push(std.perf.now_ns() - t)
+    }
+    line("insert, 1 per commit", 2000, std.perf.now_ns() - start)
+    spread("  commit", mut writes)
+    spread("  commit visible in history", mut fresh)
+    std.sys.Stdio.eprintln("log size\t${db.log.end / 1000000} MB")
+}
+
+priv fn reopen(path: str, n: u64) needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, db_core.log.LogError } {
+    let t = std.perf.now_ns()
+    let db = todo.store.open(path)?
+    defer todo.store.Db.close(move db)
+    line("restart: rebuild rows from log", n + n / 10 + 2000, std.perf.now_ns() - t)
+    let done: u64 = 0
+    for k in 0..n {
+        let .Some(r) = db.tables.get_todo(k.to_i64() + 1) else { std.sys.Stdio.eprintln("LOST $k"); return }
+        assert r.title == "todo number $k"
+        if r.done { done += 1 }
+    }
+    assert done == n / 10
+    assert db.tables.count_todo() == n + 2000
+    std.sys.Stdio.eprintln("all ${db.tables.count_todo()} rows checked after restart")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try {
+            let n = std.num.parse_u64(args[1])?
+            work(args[0], n)?
+            reopen(args[0], n)?
+            0
+        } catch { _ => { std.sys.Stdio.eprintln("bench failed"); 1 } }
+    }
+}

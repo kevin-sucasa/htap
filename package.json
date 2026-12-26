@@ -1,0 +1,18 @@
+{
+  "name": "htap",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "check": "tsc"
+  },
+  "dependencies": {
+    "effect": "^4.2.2"
+  },
+  "devDependencies": {
+    "@effect/vitest": "^4.2.2",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

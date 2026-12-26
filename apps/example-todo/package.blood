@@ -1,0 +1,9 @@
+Package {
+    name: "example-todo"
+    version: "0.1.0"
+    entry: "todo.server.main"
+    deps: [
+        Dep { name: "db-core", source: .Path { path: "../../packages/db-core" }, caps: [.Fs] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

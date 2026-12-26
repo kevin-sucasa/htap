@@ -1,0 +1,115 @@
+/// What a schema means, once it has been checked. `schema.json` is this, saved.
+///
+/// It's also the memory between runs: table and column numbers go into every log entry, so they
+/// are handed out once and never reused, and every row layout a log may contain is kept.
+namespace db_cli.model
+
+/// `base` is int, float, text, bool or time.
+@derive(std.Json, Eq, Show)
+pub struct Type { pub base: str, pub optional: bool = false, pub min: Option<i64> = .None, pub max: Option<i64> = .None }
+
+@derive(std.Json, Eq, Show)
+pub struct Field { pub name: str, pub kind: Type }
+
+@derive(std.Json, Eq, Show)
+pub struct Shape { pub name: str, pub fields: Vec<Field> }
+
+@derive(std.Json, Eq, Show)
+pub struct Column { pub id: u32, pub name: str, pub base: str, pub optional: bool }
+
+@derive(std.Json, Eq, Show)
+pub struct Layout { pub id: u32, pub columns: Vec<Column> }
+
+/// `value` is written the way Blood writes it, such as `0` or `"none"`.
+@derive(std.Json, Eq, Show)
+pub struct Default { pub column: str, pub value: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Table {
+    pub id: u32
+    pub name: str
+    pub shape: str
+    pub key: Vec<str>
+    pub defaults: Vec<Default>
+    pub layouts: Vec<Layout>
+    pub next_column: u32
+    pub dropped: bool
+}
+
+@derive(std.Json, Eq, Show)
+pub struct History { pub name: str, pub table: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Failure { pub name: str, pub http: u64 }
+
+@derive(std.Json, Eq, Show)
+pub struct Answer { pub list: bool, pub shape: str }
+
+@derive(std.Json, Eq, Show)
+pub struct Operation {
+    pub name: str
+    pub mutation: bool
+    /// For a query: `oltp` or the name of a history
+    pub source: str
+    pub args: Option<str>
+    pub returns: Option<Answer>
+    pub fails: Vec<str>
+}
+
+@derive(std.Json, Eq, Show)
+pub struct Model {
+    pub format: u32
+    pub database: str
+    pub blood_out: str
+    pub ts_out: Option<str>
+    pub shapes: Vec<Shape>
+    pub tables: Vec<Table>
+    pub histories: Vec<History>
+    pub failures: Vec<Failure>
+    pub operations: Vec<Operation>
+    pub next_table: u32
+}
+
+pub const FORMAT: u32 = 1
+
+pub fn Model.shape(m: Model, name: str) -> Option<Shape> {
+    for s in m.shapes { if s.name == name { return .Some(s.clone()) } }
+    .None
+}
+
+pub fn Model.table(m: Model, name: str) -> Option<Table> {
+    for t in m.tables { if t.name == name && !t.dropped { return .Some(t.clone()) } }
+    .None
+}
+
+pub fn Model.http(m: Model, name: str) -> u64 {
+    for f in m.failures { if f.name == name { return f.http } }
+    0
+}
+
+pub fn Table.layout(t: Table) -> Layout { t.layouts[t.layouts.len() - 1].clone() }
+
+pub fn Shape.field(s: Shape, name: str) -> Option<Field> {
+    for f in s.fields { if f.name == name { return .Some(f.clone()) } }
+    .None
+}
+
+/// `todo_history` as `TodoHistory`.
+pub fn pascal(name: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let up = true
+    for c in std.bytes.of_str(name) {
+        if c == '_' { up = true } else {
+            out.push_byte(if up && std.text.is_ascii_lower(c) { c - 32 } else { c })
+            up = false
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// `todo_history` as `todoHistory`.
+pub fn camel(name: str) -> str {
+    let p = std.bytes.of_str(pascal(name))
+    if p.len() > 0 && std.text.is_ascii_upper(p[0]) { p[0] = p[0] + 32 }
+    std.text.from_utf8(p) ?? ""
+}

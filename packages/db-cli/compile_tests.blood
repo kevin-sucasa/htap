@@ -1,0 +1,95 @@
+/// The compiler on small schemas: what it accepts, and exactly how it refuses.
+namespace db_cli.compile_tests
+
+const START: str = """
+    database d { target blood { out = "g" } }
+    schema a {
+      id = int
+      name = text
+    }
+    oltp table t {
+      schema = schema.a
+      primary_key = [self.id]
+    }
+
+    """
+
+/// The problems in `src`, as `line:col message`.
+fn problems(src: str, lock: Option<db_cli.model.Model>) -> Vec<str> {
+    try {
+        let _ = db_cli.compile(src, lock)?
+        []
+    } catch { db_cli.Problems { all } => ["${p.at.line}:${p.at.col} ${p.message}" for p in all] }
+}
+
+fn refuses(src: str, expected: str) -> bool {
+    let got = problems(src, .None)
+    if got.len() == 1 && got[0] == expected { return true }
+    dbg(got)
+    false
+}
+
+fn after(old: str, new: str) -> Vec<str> {
+    try { problems(new, .Some(db_cli.compile(old, .None)?.model)) } catch { db_cli.Problems { .. } => ["the first schema is wrong"] }
+}
+
+test "syntax errors name the place" {
+    assert refuses("database d {\n  x = \n}", "2:7 expected a value, found end of line")
+    assert refuses("a {\n", "2:1 a block is still open here: expected `}`")
+    assert refuses("x = \"abc", "1:5 this string never ends")
+    assert refuses("a { x = 1 y = 2 }", "1:11 expected a new line, found `y`")
+    assert refuses("a {\n x = 1\n x = 2\n}", "3:2 `x` is already set on line 2")
+    assert refuses("a { x = 1 + 2 }", "1:11 `+` isn't supported here")
+    assert refuses("a { x = \"$${b}\" }", "1:10 templates in strings aren't supported")
+}
+
+test "the parts of HCL that schemas use" {
+    let b = db_cli.hcl.parse("# c\n// c\n/* c\n c */\na \"b\" c { x = [1, -2.5,\n true,] }\ny = { k = f(a.b), \"q\": null\n z = \"\\\"\\n\" }")?
+    assert b.blocks[0].words == ["a", "b", "c"]
+    assert b.blocks[0].at == db_cli.hcl.Pos { line: 5, col: 1 }
+    assert b.blocks[0].body.attrs[0].value is .List { items, .. } && items.len() == 3
+    assert b.attrs[0].value is .Object { entries, .. } && entries.len() == 3
+}
+
+test "mistakes in meaning" {
+    assert refuses("${START}olap view v {}", "10:1 `olap view` isn't supported")
+    assert refuses(START.replace("id = int", "id = itn"), "3:8 unknown type `itn`; did you mean `int`?")
+    assert refuses(START.replace("[self.id]", "[self.idd]"), "8:18 `a` has no field `idd`; did you mean `id`?")
+    assert refuses(START.replace("name = text", "match = text"), "4:3 `match` is a reserved word in the generated code; pick another name")
+    assert refuses(START.replace("name = text", "name = text({ min = 5, max = 1 })"), "4:10 `min` is above `max`")
+    assert refuses("${START}query q { returns = schema.a }", "10:1 `query q` needs `from`")
+    assert refuses("${START}mutation m { args = schema.b }", "10:21 `schema.b` isn't a schema; did you mean `schema.a`?")
+    assert refuses("${START}error x { http = 404 }\nerror y { http = 404 }\nmutation m { fails = [error.x, error.y] }", "12:32 `y` and `x` both use 404, so a client can't tell them apart")
+    assert problems("$START", .None).is_empty()
+}
+
+test "it reports every mistake at once" {
+    assert problems(START.replace("id = int", "id = itn").replace("text", "txet"), .None).len() == 2
+}
+
+test "stored rows limit what can change" {
+    let added = START.replace("name = text", "name = text\n  n = int")
+    assert after(START, added) == ["7:1 `t.n` is new, so stored rows don't have it: make it optional or add `default = { n = ... }`"]
+    assert after(START, added.replace("n = int", "n = optional(int)")).is_empty()
+    assert after(START, added.replace("[self.id]", "[self.id]\n  default = { n = 7 }")).is_empty()
+    assert after(START, START.replace("name = text", "name = int")) == ["6:1 `t.name` can't change from text to int: add a new column instead"]
+    assert after(START, START.replace("self.id", "self.name")) == ["6:1 the primary key of `t` can't change: it was id"]
+}
+
+test "column numbers are never reused" {
+    let one = db_cli.compile(START, .None)?.model
+    let two = db_cli.compile(START.replace("name = text", "other = optional(text)"), .Some(one))?.model
+    let three = db_cli.compile(START.replace("name = text", "name = optional(text)"), .Some(two))?.model
+    let t = three.table("t")
+    assert t is .Some(x) && [l.columns[1].id for l in x.layouts] == [2u32, 3u32, 4u32]
+    // The same schema again adds nothing.
+    assert db_cli.compile(START.replace("name = text", "name = optional(text)"), .Some(three.clone()))?.model == three
+}
+
+test "a dropped table keeps its number" {
+    let one = db_cli.compile(START, .None)?.model
+    let two = db_cli.compile(START.replace("table t", "table u"), .Some(one))?.model
+    let u = two.table("u")
+    assert u is .Some(x) && x.id == 2
+    assert [t.name.clone() for t in two.tables if t.dropped] == ["t"]
+}

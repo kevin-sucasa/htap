@@ -1,0 +1,40 @@
+/// How values are written in the log. Generated code calls these, one per column.
+namespace db_core.codec
+
+/// The largest whole number that JSON clients can hold exactly.
+pub const MAX_SAFE: i64 = 9007199254740991
+
+pub fn safe(v: i64) -> bool { v >= -MAX_SAFE && v <= MAX_SAFE }
+
+/// Characters in `s`, counted the way the TypeScript client counts them.
+pub fn chars(s: str) -> i64 {
+    let n: i64 = 0
+    for b in std.bytes.of_str(s) { if b & 192 != 128 { n += 1 } }
+    n
+}
+
+pub fn push_int(mut b: std.bytes.Bytes, v: i64) { b.push_u64_le(v.cast_unsigned()) }
+pub fn push_float(mut b: std.bytes.Bytes, v: f64) { b.push_u64_le(v.to_bits()) }
+pub fn push_bool(mut b: std.bytes.Bytes, v: bool) { b.push_byte(if v { 1 } else { 0 }) }
+pub fn push_text(mut b: std.bytes.Bytes, v: str) {
+    b.push_u32_le(v.len().to_u32())
+    b.push_str(v)
+}
+
+pub fn read_int(d: [u8], mut at: u64) -> i64 {
+    at += 8
+    std.bytes.load_u64_le(d, at - 8).cast_signed()
+}
+pub fn read_float(d: [u8], mut at: u64) -> f64 {
+    at += 8
+    std.f64.from_bits(std.bytes.load_u64_le(d, at - 8))
+}
+pub fn read_bool(d: [u8], mut at: u64) -> bool {
+    at += 1
+    d[at - 1] == 1
+}
+pub fn read_text(d: [u8], mut at: u64) -> str {
+    let n = std.bytes.load_u32_le(d, at).to_u64()
+    at += 4 + n
+    std.text.from_utf8_slice(d[at - n..at]) ?? ""
+}

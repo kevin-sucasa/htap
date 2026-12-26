@@ -1,0 +1,16 @@
+/// A text column: every value end to end, and where each one stops.
+namespace db_core.column
+
+pub struct Text { priv ends: Vec<u64>, priv bytes: std.bytes.Bytes }
+
+pub fn Text.new() -> Text { Text { ends: [], bytes: std.bytes.Bytes.new() } }
+pub fn Text.len(t: Text) -> u64 { t.ends.len() }
+pub fn Text.push(mut t: Text, v: str) {
+    t.bytes.push_str(v)
+    t.ends.push(t.bytes.len())
+}
+pub fn Text.get_view(t: Text, i: u64) -> [u8] from { t } {
+    let from = if i == 0 { 0 } else { t.ends[i - 1] }
+    t.bytes.view_of()[from..t.ends[i]]
+}
+pub fn Text.get(t: Text, i: u64) -> str { std.text.from_utf8_slice(t.get_view(i)) ?? "" }

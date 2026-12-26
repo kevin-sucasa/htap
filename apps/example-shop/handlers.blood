@@ -1,0 +1,48 @@
+/// The logic behind schema.htap.hcl. Everything else here is generated.
+namespace shop.handlers
+
+pub fn put_item(mut tx: shop.store.Tables, args: shop.api.Item) {
+    if !tx.insert_items(args) { let _ = tx.update_items(args) }
+}
+
+pub fn remove_item(mut tx: shop.store.Tables, args: shop.api.RemoveItemArgs) fails { shop.api.NoItem } {
+    if !tx.delete_items(args.id) { fail shop.api.NoItem {} }
+}
+
+/// Takes the stock and records the order. Both happen or neither does.
+pub fn buy(mut tx: shop.store.Tables, args: shop.api.BuyArgs) -> shop.api.Order fails { shop.api.NoItem, shop.api.SoldOut } {
+    let number: i64 = 1
+    while tx.get_orders(shop.store.OrdersKey { shopper: args.shopper.clone(), number }) is .Some(_) { number += 1 }
+    let order = shop.api.Order {
+        shopper: args.shopper.clone(), number, item: args.item, qty: args.qty, placed: tx.now, note: args.note.clone()
+    }
+    let _ = tx.insert_orders(order)
+    // Checked after the insert on purpose: a failure must undo it.
+    let .Some(item) = tx.get_items(args.item) else { fail shop.api.NoItem {} }
+    if item.stock < args.qty { fail shop.api.SoldOut {} }
+    let _ = tx.update_items(shop.api.Item { stock: item.stock - args.qty, ..item })
+    order
+}
+
+pub fn shelf(tables: shop.store.Tables) -> Vec<shop.api.Item> { tables.all_items() }
+
+/// Adds up `qty` for each item: a group-by over two columns.
+pub fn best_sellers(history: shop.store.OrderLogColumns, args: shop.api.BestSellersArgs) -> Vec<shop.api.BestSellersRow> {
+    let sold: Map<i64, i64> = Map.new()
+    let items = history.item.view_of()
+    let qtys = history.qty.view_of()
+    for i in 0..items.len() {
+        if history.change[i] == db_core.log.INSERT { sold.insert(items[i], (sold.lookup(items[i]) ?? 0) + qtys[i]) }
+    }
+    let out: Vec<shop.api.BestSellersRow> = []
+    sold.for_each { item, n => out.push(shop.api.BestSellersRow { item, sold: n }) }
+    out.sort_by({ a, b => if a.sold > b.sold { .Less } else if a.sold < b.sold { .Greater } else { .Equal } })
+    out.truncate(std.num.min(args.limit.to_u64(), out.len()))
+    out
+}
+
+pub fn item_history(history: shop.store.StockChangesColumns, args: shop.api.ItemHistoryArgs) -> Vec<shop.api.StockChanges> {
+    let out: Vec<shop.api.StockChanges> = []
+    for i in 0..history.len() { if history.id[i] == args.id { out.push(history.row(i)) } }
+    out
+}

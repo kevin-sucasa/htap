@@ -1,0 +1,74 @@
+/// What the todo schema doesn't cover: two tables, a two-field key, rules, deletes and optional values.
+namespace shop.store_tests
+
+fn item(stock: i64) -> shop.api.Item { shop.api.Item { id: 1, name: "tea", price: 4.5, stock } }
+
+fn buy(mut db: shop.store.Db, qty: i64, note: Option<str>) -> bool needs { std.sys.Fs } {
+    db.begin(10)
+    try {
+        let _ = shop.handlers.buy(mut db.tables, shop.api.BuyArgs { shopper: "ada", item: 1, qty, note: note.clone() })?
+        let _ = db.commit(0)?
+        true
+    } catch { _ => { db.rollback(); false } }
+}
+
+fn stocked() -> shop.store.Db needs { std.sys.Fs } fails { std.sys.IoError, db_core.log.LogError, shop.store.BrokenRule } {
+    let db = shop.store.open("/log")?
+    errdefer shop.store.Db.close(move db)
+    db.begin(1)
+    shop.handlers.put_item(mut db.tables, item(5))
+    let _ = db.commit(0)?
+    db
+}
+
+test "a purchase changes both tables in one commit, or neither" {
+    provide { std.sys.MemFs } {
+        let db = stocked()?
+        defer shop.store.Db.close(move db)
+        assert buy(mut db, 3, .Some("gift"))
+        assert db.log.lsn == 2
+        assert db.tables.get_items(1) == .Some(item(2))
+        // The order is inserted before the stock check fails, so this proves it's undone.
+        assert !buy(mut db, 3, .None)
+        assert db.tables.count_orders() == 1
+        assert db.tables.get_items(1) == .Some(item(2))
+        assert db.log.lsn == 2
+    }
+}
+
+test "commit refuses a row that breaks a rule" {
+    provide { std.sys.MemFs } {
+        let db = stocked()?
+        defer shop.store.Db.close(move db)
+        db.begin(2)
+        assert db.tables.update_items(item(-1))
+        let done: Option<u64> = try db.commit(0)
+        assert done is .None
+        db.rollback()
+        assert db.tables.get_items(1) == .Some(item(5))
+    }
+}
+
+test "deletes, optional values and two-field keys survive a restart" {
+    provide { std.sys.MemFs } {
+        if true {
+            let db = stocked()?
+            defer shop.store.Db.close(move db)
+            assert buy(mut db, 1, .Some("gift ✓"))
+            assert buy(mut db, 2, .None)
+            db.begin(20)
+            assert db.tables.delete_items(1)
+            let _ = db.commit(0)?
+        }
+        let db = shop.store.open("/log")?
+        defer shop.store.Db.close(move db)
+        assert db.tables.count_items() == 0
+        let first = db.tables.get_orders(shop.store.OrdersKey { shopper: "ada", number: 1 })
+        assert first is .Some(o) && o.note == .Some("gift ✓")
+        let second = db.tables.get_orders(shop.store.OrdersKey { shopper: "ada", number: 2 })
+        assert second is .Some(o) && o.note == .None && o.placed == 10
+        db.catch_up()?
+        assert [r.change.clone() for r in shop.handlers.item_history(db.history.stock_changes, shop.api.ItemHistoryArgs { id: 1 })] == ["insert", "update", "update", "delete"]
+        assert shop.handlers.best_sellers(db.history.order_log, shop.api.BestSellersArgs { limit: 5 }) == [shop.api.BestSellersRow { item: 1, sold: 3 }]
+    }
+}

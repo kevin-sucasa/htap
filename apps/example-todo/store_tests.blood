@@ -1,0 +1,147 @@
+/// The storage engine, through the todo tables.
+namespace todo.store_tests
+
+fn row(id: i64, title: str) -> todo.api.Todo { todo.api.Todo { id, title: title.clone(), done: false } }
+
+/// One commit that adds every row, or fails and changes nothing.
+fn add(mut db: todo.store.Db, now: i64, rows: Vec<todo.api.Todo>) -> u64
+    needs { std.sys.Fs } fails { std.sys.IoError, db_core.log.LogError, todo.store.BrokenRule, todo.api.TodoExists } {
+    db.begin(now)
+    for r in rows { if !db.tables.insert_todo(r) { db.rollback(); fail todo.api.TodoExists {} } }
+    db.commit(now.to_u64())?
+}
+
+fn complete(mut db: todo.store.Db, now: i64, id: i64) -> u64
+    needs { std.sys.Fs } fails { std.sys.IoError, db_core.log.LogError, todo.store.BrokenRule, todo.api.TodoNotFound } {
+    db.begin(now)
+    todo.handlers.complete_todo(mut db.tables, todo.api.CompleteTodoArgs { id })?
+    db.commit(now.to_u64())?
+}
+
+fn timeline(mut db: todo.store.Db, id: i64) -> Vec<todo.api.TodoHistory> needs { std.sys.Fs } fails { std.sys.IoError, db_core.log.LogError } {
+    db.catch_up()?
+    todo.handlers.todo_timeline(db.history.todo_history, todo.api.TodoTimelineArgs { id })
+}
+
+test "3 in, complete 1: rows show now, history shows what happened" {
+    provide { std.sys.MemFs } {
+        let db = todo.store.open("/log")?
+        defer todo.store.Db.close(move db)
+        assert add(mut db, 100, [row(1, "milk")])? == 1
+        assert add(mut db, 200, [row(2, "eggs")])? == 2
+        assert add(mut db, 300, [row(3, "bread")])? == 3
+        assert complete(mut db, 400, 1)? == 4
+        assert db.tables.count_todo() == 3
+        assert db.tables.get_todo(1) == .Some(todo.api.Todo { id: 1, title: "milk", done: true })
+        let past = timeline(mut db, 1)?
+        assert past.len() == 2
+        assert past[0] == todo.api.TodoHistory { lsn: 1, at: 100, change: "insert", id: 1, title: "milk", done: false }
+        assert past[1] == todo.api.TodoHistory { lsn: 4, at: 400, change: "update", id: 1, title: "milk", done: true }
+        // LSN 5 doesn't exist yet.
+    }
+}
+
+test "a restart rebuilds rows and history from the log" {
+    provide { std.sys.MemFs } {
+        if true {
+            let a = todo.store.open("/log")?
+            defer todo.store.Db.close(move a)
+            let _ = add(mut a, 100, [row(1, "milk"), row(2, "a title far too long to be stored inline")])?
+            let _ = complete(mut a, 200, 2)?
+        }
+        let b = todo.store.open("/log")?
+        defer todo.store.Db.close(move b)
+        assert b.tables.count_todo() == 2
+        assert b.tables.get_todo(2) == .Some(todo.api.Todo { id: 2, title: "a title far too long to be stored inline", done: true })
+        assert timeline(mut b, 2)?.len() == 2
+        assert add(mut b, 300, [row(3, "bread")])? == 3
+    }
+}
+
+test "a commit is all or nothing" {
+    provide { std.sys.MemFs } {
+        let db = todo.store.open("/log")?
+        defer todo.store.Db.close(move db)
+        let _ = add(mut db, 1, [row(1, "milk")])?
+        let dup: Option<u64> = try add(mut db, 2, [row(2, "eggs"), row(1, "again")])
+        assert dup is .None
+        assert db.tables.count_todo() == 1
+        assert db.log.lsn == 1
+    }
+}
+
+test "a torn last write is cut off, damage in the middle is refused" {
+    provide { std.sys.MemFs } {
+        let first: u64 = 0
+        if true {
+            let db = todo.store.open("/log")?
+            defer todo.store.Db.close(move db)
+            let _ = add(mut db, 1, [row(1, "milk")])?
+            first = db.log.end
+            let _ = add(mut db, 2, [row(2, "eggs")])?
+        }
+        let good = std.sys.Fs.read("/log")?
+
+        std.sys.Fs.write("/log", good.slice(0, good.len() - 3))?
+        let torn = todo.store.open("/log")?
+        assert torn.tables.count_todo() == 1
+        assert torn.log.end == first
+        torn.close()
+
+        let bad = good.clone()
+        bad[45] = bad[45] ^ 1
+        std.sys.Fs.write("/log", bad)?
+        let refused = try { let d = todo.store.open("/log")?; d.close(); false } catch {
+            db_core.log.LogError.Corrupt { at } => at == 0,
+            _ => false,
+        }
+        assert refused
+    }
+}
+
+/// Writes 6 commits, then loses power at every point where the disk could.
+layer Crash(): std.sim.CutSweepTarget needs { std.sys.Fs } {
+    let acked: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+
+    fn setup() fails { std.sys.IoError } {
+        std.sync.Shared.with_mutex(acked, { mut n => { n = 0 } })
+    }
+    fn run() fails { std.sys.IoError } {
+        try {
+            let db = todo.store.open("/log")?
+            defer todo.store.Db.close(move db)
+            for i: i64 in 1..=5 {
+                let lsn = add(mut db, i, [row(i, "milk")])?
+                std.sync.Shared.with_mutex(acked, { mut n => { n = lsn } })
+            }
+            let lsn = complete(mut db, 6, 1)?
+            std.sync.Shared.with_mutex(acked, { mut n => { n = lsn } })
+        } catch {
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+            _ => fail std.sys.IoError { kind: .Invalid, path: "log" },
+        }
+    }
+    /// Every acknowledged commit survived, and at most the one in flight came with it.
+    fn verify() -> bool fails { std.sys.IoError } {
+        let n = std.sync.Shared.with_mutex(acked, { k => k })
+        try {
+            let db = todo.store.open("/log")?
+            defer todo.store.Db.close(move db)
+            let lsn = db.log.lsn
+            let rows = if lsn > 5 { 5 } else { lsn }
+            db.catch_up()?
+            lsn >= n && lsn <= n + 1 && db.tables.count_todo() == rows && db.history.todo_history.len() == lsn
+        } catch { _ => false }
+    }
+}
+
+test "power loss at every write never loses an acknowledged commit" {
+    provide { std.sim.SimDisk, std.sys.SimFs, Crash } {
+        let sweep = std.sim.sim_fs_cut_sweep()?
+        dbg(sweep.edges())
+        dbg(sweep.checks())
+        assert sweep.baseline()
+        assert sweep.edges() > 10
+        assert sweep.passed()
+    }
+}

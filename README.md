@@ -1,36 +1,52 @@
 # htap
 
-A learning project: one log, two copies of it. OLTP (`rows`) holds what's true now, OLAP (`history`) holds everything that ever happened.
+A learning project: describe a database in HCL and get one built for it. One log feeds two engines. OLTP tables hold what's true now, OLAP histories hold everything that ever happened.
 
 ```
-schema.htap.hcl    you write this
-tools/generate.mjs HCL -> schema.json, Blood API, Effect client
-engine/log.blood     the log: one checksummed entry per commit, synced before it counts
-engine/db.blood      rows in a hash map, plus the operations
-engine/history.blood history as one array per column, read only from the log
-engine/handlers.blood your logic, one function per operation
-engine/server.blood  HTTP server
-sdk/todo.test.ts     the end-to-end test
+packages/db-cli    the compiler: HCL -> checked model -> Blood server + Effect client
+packages/db-core   the log, value encoding and columns. Knows no table names
+apps/example-todo  a todo app
+apps/example-shop  two tables, a two-field key, rules, deletes, group-by
+```
+
+In each app you write two files, and the rest is generated:
+
+```
+schema.htap.hcl    data, tables, histories and the API
+handlers.blood     one function per operation
+schema.json        generated, but commit it: it holds the table and column numbers your log uses
+generated/         Blood types, storage and server, and the Effect client
 ```
 
 ## Run it
 
-Needs Blood 0.0.23, Clang 16+ and Node 22.18+.
+Needs Blood 0.0.23, Clang 16+, Node 22.18+ and make.
 
 ```sh
-(cd tools && npm install) && (cd sdk && npm install)
-node tools/generate.mjs
-cd engine && blood test
-blood build htap.server.main -o ../bin/htap-server
-blood build htap.bench.main -o ../bin/htap-bench
-cd ../sdk && npm test && node bench.ts
-../bin/htap-bench /tmp/bench.log 1000000
+npm install
+make test              # compiler, storage, power-loss, SDK and schema-change tests
+make bench ROWS=1000000
+bin/htap generate apps/example-todo
+bin/todo-server /tmp/todo.log 7070
 ```
+
+## What the schema supports
+
+- Types: `int`, `float`, `text`, `bool`, `time`, `optional(...)`, with `min` and `max` on `int` and `text`
+- `schema`, also from another with `from` and `pick` or `omit`
+- `oltp table` with `schema`, `primary_key` (one or more fields) and `default`
+- `olap history` with `from`
+- `error`, `mutation` and `query`, with `args`, `returns`, `fails` and, for a query, `from`
+
+Anything else is an error, never ignored.
+
+## Changing a schema
+
+Add an optional column, or a new one with a `default`. Drop columns or tables freely: their numbers are never reused, and old log entries stay readable. Changing a column's type or a primary key is refused. A rename counts as a drop and an add.
 
 ## Not there yet
 
-- Rows and history live in memory. Only the log is on disk, it's never trimmed, and a restart reads all of it at once.
-- One request at a time: no MVCC, no group commit.
-- Changing a schema also means editing the row format in `engine/log.blood` by hand.
-- Request ids are logged but not used to spot retries. A retried `add_todo` answers `TodoExists`.
-- No login, and it listens on 127.0.0.1 only.
+- Views, indexes, foreign keys, errors with fields, login
+- Tables and histories live in memory. Only the log is on disk, and it's never trimmed
+- One request at a time: no MVCC, no group commit
+- Request ids are logged but not used to spot retries

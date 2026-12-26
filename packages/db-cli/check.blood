@@ -1,0 +1,449 @@
+/// The syntax tree to a `Model`, reporting every mistake it can find, each with its place.
+/// Anything it doesn't know is an error, never ignored.
+namespace db_cli.check
+
+priv struct Checker { problems: Vec<db_cli.hcl.Problem>, m: db_cli.model.Model }
+
+/// Words Blood or TypeScript keep for themselves.
+const RESERVED: str = " as break catch const continue copy default defer else enum errdefer extern fail fails false fn for from if impl in is layer let linear loop match move mut namespace needs priv provide pub recur region requires ensures return self service struct test trait true try type use view where while class delete export extends function import interface new null super switch this throw typeof var void yield "
+
+priv fn Checker.bad(mut c: Checker, at: db_cli.hcl.Pos, message: str) {
+    c.problems.push(db_cli.hcl.Problem { at, message: message.clone() })
+}
+
+priv fn distance(a: str, b: str) -> u64 {
+    let x = std.bytes.of_str(a)
+    let y = std.bytes.of_str(b)
+    let row: Vec<u64> = [j for j in 0..y.len() + 1]
+    for i in 0..x.len() {
+        let diagonal = row[0]
+        row[0] = i + 1
+        for j in 0..y.len() {
+            let change = diagonal + (if x[i] == y[j] { 0 } else { 1 })
+            diagonal = row[j + 1]
+            row[j + 1] = std.num.min(change, std.num.min(diagonal, row[j]) + 1)
+        }
+    }
+    row[y.len()]
+}
+
+/// "; did you mean `x`?" when something close exists.
+priv fn near(word: str, known: Vec<str>) -> str {
+    for k in known { if distance(word, k) <= 2 { return "; did you mean `$k`?" } }
+    if known.is_empty() || known.len() > 6 { "" } else { "; it can be ${std.text.join(known, ", ")}" }
+}
+
+priv fn Checker.name(mut c: Checker, at: db_cli.hcl.Pos, name: str) {
+    let ok = !name.is_empty() && std.text.is_ascii_lower(name.byte(0))
+    for b in std.bytes.of_str(name) {
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == '_') { ok = false }
+    }
+    if !ok { c.bad(at, "`$name`: use lower case letters, digits and `_`, starting with a letter") }
+    if RESERVED.contains(" $name ") { c.bad(at, "`$name` is a reserved word in the generated code; pick another name") }
+}
+
+priv fn Checker.attrs(mut c: Checker, body: db_cli.hcl.Body, known: Vec<str>) {
+    for a in body.attrs { if !known.contains(a.key) { c.bad(a.at, "unknown setting `${a.key}`${near(a.key, known)}") } }
+}
+
+priv fn Checker.no_blocks(mut c: Checker, body: db_cli.hcl.Body, inside: str) {
+    for b in body.blocks { c.bad(b.at, "`${b.words[0]}` blocks aren't supported inside `$inside`") }
+}
+
+priv fn attr(body: db_cli.hcl.Body, key: str) -> Option<db_cli.hcl.Expr> {
+    for a in body.attrs { if a.key == key { return .Some(a.value.clone()) } }
+    .None
+}
+
+priv fn Checker.need(mut c: Checker, b: db_cli.hcl.Block, key: str) -> Option<db_cli.hcl.Expr> {
+    let v = attr(b.body, key)
+    if v is .None { c.bad(b.at, "`${std.text.join(b.words, " ")}` needs `$key`") }
+    v
+}
+
+priv fn Checker.text(mut c: Checker, e: db_cli.hcl.Expr, what: str) -> str {
+    match e { .Text { value, .. } => value.clone(), _ => { c.bad(e.at(), "$what must be a string"); "" } }
+}
+
+priv fn Checker.whole(mut c: Checker, e: db_cli.hcl.Expr, what: str) -> i64 {
+    if e is .Num { text, .. } {
+        let n: Option<i64> = try { Option.Some(std.num.parse_i64(text)?) } catch { _ => Option.None }
+        if n is .Some(v) { return v }
+    }
+    c.bad(e.at(), "$what must be a whole number")
+    0
+}
+
+const BASES: str = " int float text bool time "
+
+/// `int`, `text({ min = 1 })`, `optional(int)`.
+priv fn Checker.kind(mut c: Checker, e: db_cli.hcl.Expr) -> db_cli.model.Type {
+    let out = db_cli.model.Type { base: "int" }
+    match e {
+        .Ref { at, path } => {
+            let name = std.text.join(path, ".")
+            if BASES.contains(" $name ") { out.base = name } else {
+                c.bad(at, "unknown type `$name`${near(name, ["int", "float", "text", "bool", "time"])}")
+            }
+        }
+        .Call { at, name, args } => {
+            if name == "optional" {
+                if args.len() != 1 { c.bad(at, "`optional` takes one type") } else {
+                    out = c.kind(args[0])
+                    if out.optional { c.bad(at, "this is already optional") }
+                    out.optional = true
+                }
+            } else if !BASES.contains(" $name ") {
+                c.bad(at, "unknown type `$name`${near(name, ["int", "float", "text", "bool", "time", "optional"])}")
+            } else {
+                out.base = name.clone()
+                if name != "int" && name != "text" { c.bad(at, "only `int` and `text` take rules") }
+                if args.len() == 1 && args[0] is .Object { entries, .. } {
+                    for r in entries {
+                        if r.key == "min" { out.min = .Some(c.whole(r.value, "`min`")) } else if r.key == "max" { out.max = .Some(c.whole(r.value, "`max`")) } else {
+                            c.bad(r.at, "unknown rule `${r.key}`; it can be min, max")
+                        }
+                    }
+                    if out.min is .Some(lo) { if out.max is .Some(hi) { if lo > hi { c.bad(at, "`min` is above `max`") } } }
+                } else { c.bad(at, "write rules as `$name({ min = 1, max = 10 })`") }
+            }
+        }
+        _ => c.bad(e.at(), "expected a type, such as `int` or `text({ max = 200 })`"),
+    }
+    out
+}
+
+priv fn Checker.add_shape(mut c: Checker, at: db_cli.hcl.Pos, name: str, move fields: Vec<db_cli.model.Field>) {
+    if fields.is_empty() { c.bad(at, "`$name` has no fields") }
+    c.m.shapes.push(db_cli.model.Shape { name: name.clone(), fields })
+}
+
+/// Resolves something that names one shape. An inline shape is saved under `inline`.
+priv fn Checker.shape(mut c: Checker, e: db_cli.hcl.Expr, inline: str) -> str {
+    match e {
+        .Ref { at, path } => {
+            let full = std.text.join(path, ".")
+            let found = ""
+            if path.len() == 2 && path[0] == "schema" { found = path[1].clone() }
+            if path.len() == 4 && path[3] == "schema" {
+                if path[0] == "oltp" && path[1] == "table" { if c.m.table(path[2]) is .Some(t) { found = t.shape } }
+                if path[0] == "olap" && path[1] == "history" {
+                    for h in c.m.histories { if h.name == path[2] { found = h.name.clone() } }
+                }
+            }
+            if !found.is_empty() && c.m.shape(found) is .Some(_) { return found }
+            c.bad(at, "`$full` isn't a schema${near(full, ["schema.${s.name}" for s in c.m.shapes])}")
+            ""
+        }
+        .Call { at, name, args } => {
+            if name != "pick" && name != "omit" || args.len() != 2 {
+                c.bad(at, "expected a schema, such as `schema.todo` or `pick(schema.todo, [\"id\"])`")
+                return ""
+            }
+            let from = c.shape(args[0], "${inline}_from")
+            let .Some(whole) = c.m.shape(from) else { return "" }
+            let names: Vec<str> = []
+            if args[1] is .List { items, .. } {
+                for i in items {
+                    let f = c.text(i, "a field name")
+                    if whole.field(f) is .None && !f.is_empty() {
+                        c.bad(i.at(), "`$from` has no field `$f`${near(f, [x.name.clone() for x in whole.fields])}")
+                    }
+                    names.push(f)
+                }
+            } else { c.bad(args[1].at(), "`$name` needs a list of field names") }
+            let keep = name == "pick"
+            let fields = [f.clone() for f in whole.fields if names.contains(f.name) == keep]
+            c.add_shape(at, inline, move fields)
+            inline.clone()
+        }
+        .Object { at, entries } => {
+            let fields: Vec<db_cli.model.Field> = []
+            for f in entries {
+                c.name(f.at, f.key)
+                fields.push(db_cli.model.Field { name: f.key.clone(), kind: c.kind(f.value) })
+            }
+            c.add_shape(at, inline, move fields)
+            inline.clone()
+        }
+        _ => {
+            c.bad(e.at(), "expected a schema")
+            ""
+        }
+    }
+}
+
+priv fn Checker.schema(mut c: Checker, b: db_cli.hcl.Block) {
+    let name = b.words[1].clone()
+    c.no_blocks(b.body, "schema")
+    if c.m.shape(name) is .Some(_) { c.bad(b.at, "`schema $name` is defined twice"); return }
+    let derived = attr(b.body, "from")
+    if derived is .Some(from) {
+        c.attrs(b.body, ["from", "pick", "omit"])
+        let picks = attr(b.body, "pick")
+        let omits = attr(b.body, "omit")
+        let word = if picks is .Some(_) { "pick" } else { "omit" }
+        if picks.is_some() == omits.is_some() { c.bad(b.at, "`schema $name` needs either `pick` or `omit` with `from`"); return }
+        let list = from.clone()
+        if picks is .Some(p) { list = p.clone() }
+        if omits is .Some(o) { list = o.clone() }
+        let _ = c.shape(db_cli.hcl.Expr.Call { at: b.at, name: word, args: [from, list] }, name)
+        return
+    }
+    let fields: Vec<db_cli.model.Field> = []
+    for f in b.body.attrs {
+        c.name(f.at, f.key)
+        fields.push(db_cli.model.Field { name: f.key.clone(), kind: c.kind(f.value) })
+    }
+    c.add_shape(b.at, name, move fields)
+}
+
+/// A value for rows written before a column existed, as Blood source.
+priv fn Checker.literal(mut c: Checker, e: db_cli.hcl.Expr, kind: db_cli.model.Type) -> str {
+    let value = match e {
+        .Num { text, .. } => if kind.base == "float" { if text.contains(".") { text.clone() } else { "$text.0" } } else if (kind.base == "int" || kind.base == "time") && !text.contains(".") { text.clone() } else { "" },
+        .Bool { value, .. } => if kind.base == "bool" { "$value" } else { "" },
+        .Text { value, .. } => if kind.base == "text" { quote(value) } else { "" },
+        _ => "",
+    }
+    if value.is_empty() { c.bad(e.at(), "this isn't a value of type `${kind.base}`") }
+    if kind.optional { ".Some($value)" } else { value }
+}
+
+/// `s` as a string literal that Blood and TypeScript both read.
+pub fn quote(s: str) -> str {
+    let out = s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t").replace("$$", "$$$$")
+    "\"$out\""
+}
+
+priv fn Checker.table(mut c: Checker, b: db_cli.hcl.Block, before: Option<db_cli.model.Model>) {
+    let name = b.words[2].clone()
+    c.no_blocks(b.body, "oltp table")
+    c.attrs(b.body, ["schema", "primary_key", "default"])
+    if c.m.table(name) is .Some(_) { c.bad(b.at, "`oltp table $name` is defined twice"); return }
+    let .Some(s) = c.need(b, "schema") else { return }
+    let shape_name = c.shape(s, "${name}_table")
+    let .Some(shape) = c.m.shape(shape_name) else { return }
+
+    let key: Vec<str> = []
+    if c.need(b, "primary_key") is .Some(k) {
+        if k is .List { items, .. } {
+            for i in items {
+                let field = match i { .Ref { path, .. } => if path.len() == 2 && path[0] == "self" { path[1].clone() } else { "" }, _ => "" }
+                if field.is_empty() { c.bad(i.at(), "write a key field as `self.name`"); continue }
+                match shape.field(field) {
+                    .None => c.bad(i.at(), "`$shape_name` has no field `$field`${near(field, [x.name.clone() for x in shape.fields])}"),
+                    .Some(f) => if f.kind.optional || f.kind.base == "float" { c.bad(i.at(), "`$field` can't be a key: it's ${if f.kind.optional { "optional" } else { "a float" }}") },
+                }
+                if key.contains(field) { c.bad(i.at(), "`$field` is in the key twice") }
+                key.push(field)
+            }
+            if items.is_empty() { c.bad(k.at(), "the primary key is empty") }
+        } else { c.bad(k.at(), "write the key as a list: `[self.id]`") }
+    }
+
+    let defaults: Vec<db_cli.model.Default> = []
+    if attr(b.body, "default") is .Some(d) {
+        if d is .Object { entries, .. } {
+            for x in entries {
+                match shape.field(x.key) {
+                    .None => c.bad(x.at, "`$shape_name` has no field `${x.key}`${near(x.key, [f.name.clone() for f in shape.fields])}"),
+                    .Some(f) => { defaults.push(db_cli.model.Default { column: x.key.clone(), value: c.literal(x.value, f.kind) }) }
+                }
+            }
+        } else { c.bad(d.at(), "write defaults as `{ column = value }`") }
+    }
+
+    // Keep the numbers this table already has, and add a layout if its columns changed.
+    let old: Option<db_cli.model.Table> = match before { .Some(m) => m.table(name), .None => .None }
+    let t = old ?? db_cli.model.Table { id: c.m.next_table, name, shape: "", key: [], defaults: [], layouts: [], next_column: 1, dropped: false }
+    if t.layouts.is_empty() { c.m.next_table += 1 } else if t.key != key && !key.is_empty() {
+        c.bad(b.at, "the primary key of `${t.name}` can't change: it was ${std.text.join(t.key, ", ")}")
+    }
+    let last: Vec<db_cli.model.Column> = if t.layouts.is_empty() { [] } else { t.layout().columns }
+    let columns: Vec<db_cli.model.Column> = []
+    for f in shape.fields {
+        let known: Option<db_cli.model.Column> = .None
+        for x in last { if x.name == f.name { known = .Some(x.clone()) } }
+        if known is .Some(k) {
+            if k.base != f.kind.base { c.bad(b.at, "`${t.name}.${f.name}` can't change from ${k.base} to ${f.kind.base}: add a new column instead") }
+            if k.optional && !f.kind.optional { c.bad(b.at, "`${t.name}.${f.name}` can't stop being optional: stored rows may have no value") }
+            columns.push(db_cli.model.Column { id: k.id, name: k.name, base: f.kind.base.clone(), optional: f.kind.optional })
+        } else {
+            let has = f.kind.optional
+            for d in defaults { if d.column == f.name { has = true } }
+            if !last.is_empty() && !has {
+                c.bad(b.at, "`${t.name}.${f.name}` is new, so stored rows don't have it: make it optional or add `default = { ${f.name} = ... }`")
+            }
+            columns.push(db_cli.model.Column { id: t.next_column, name: f.name.clone(), base: f.kind.base.clone(), optional: f.kind.optional })
+            t.next_column += 1
+        }
+    }
+    if columns != last { t.layouts.push(db_cli.model.Layout { id: t.layouts.len().to_u32() + 1, columns }) }
+    t.shape = shape_name
+    t.key = key
+    t.defaults = defaults
+    c.m.tables.push(t)
+}
+
+priv fn Checker.table_ref(mut c: Checker, e: db_cli.hcl.Expr) -> str {
+    if e is .Ref { path, .. } {
+        if path.len() == 3 && path[0] == "oltp" && path[1] == "table" && c.m.table(path[2]) is .Some(_) { return path[2].clone() }
+    }
+    c.bad(e.at(), "expected a table${near("", ["oltp.table.${t.name}" for t in c.m.tables if !t.dropped])}")
+    ""
+}
+
+priv fn Checker.history(mut c: Checker, b: db_cli.hcl.Block) {
+    let name = b.words[2].clone()
+    c.no_blocks(b.body, "olap history")
+    c.attrs(b.body, ["from"])
+    let .Some(from) = c.need(b, "from") else { return }
+    let table = c.table_ref(from)
+    let .Some(t) = c.m.table(table) else { return }
+    if c.m.shape(name) is .Some(_) { c.bad(b.at, "`$name` is already the name of a schema"); return }
+    let .Some(shape) = c.m.shape(t.shape) else { return }
+    let fields: Vec<db_cli.model.Field> = [
+        db_cli.model.Field { name: "lsn", kind: db_cli.model.Type { base: "int" } },
+        db_cli.model.Field { name: "at", kind: db_cli.model.Type { base: "time" } },
+        db_cli.model.Field { name: "change", kind: db_cli.model.Type { base: "text" } },
+    ]
+    for f in shape.fields {
+        if f.name == "lsn" || f.name == "at" || f.name == "change" { c.bad(b.at, "a history adds its own `${f.name}`, but `${t.shape}` already has one") }
+        fields.push(f.clone())
+    }
+    c.m.shapes.push(db_cli.model.Shape { name: name.clone(), fields })
+    c.m.histories.push(db_cli.model.History { name, table })
+}
+
+priv fn Checker.failure(mut c: Checker, b: db_cli.hcl.Block) {
+    let name = b.words[1].clone()
+    c.no_blocks(b.body, "error")
+    c.attrs(b.body, ["http"])
+    for f in c.m.failures { if f.name == name { c.bad(b.at, "`error $name` is defined twice") } }
+    let .Some(e) = c.need(b, "http") else { return }
+    let http = c.whole(e, "`http`")
+    if http < 400 || http > 499 { c.bad(e.at(), "`http` must be from 400 to 499") } else if http == 422 || http == 425 {
+        c.bad(e.at(), "$http already means ${if http == 422 { "invalid arguments" } else { "not yet" }}; pick another")
+    } else { c.m.failures.push(db_cli.model.Failure { name, http: http.to_u64() }) }
+}
+
+priv fn Checker.operation(mut c: Checker, b: db_cli.hcl.Block) {
+    let mutation = b.words[0] == "mutation"
+    let name = b.words[1].clone()
+    c.no_blocks(b.body, b.words[0])
+    c.attrs(b.body, if mutation { ["args", "returns", "fails"] } else { ["from", "args", "returns", "fails"] })
+    for o in c.m.operations { if o.name == name { c.bad(b.at, "`$name` is defined twice"); return } }
+    let source = "oltp"
+    if !mutation {
+        let .Some(from) = c.need(b, "from") else { return }
+        let history = false
+        if from is .Ref { path, .. } {
+            if path.len() == 3 && path[0] == "olap" && path[1] == "history" {
+                history = true
+                source = ""
+                for h in c.m.histories { if h.name == path[2] { source = h.name.clone() } }
+                if source.is_empty() { c.bad(from.at(), "`${std.text.join(path, ".")}` doesn't exist${near(path[2], [h.name.clone() for h in c.m.histories])}") }
+            }
+        }
+        if !history { let _ = c.table_ref(from) }
+    }
+    let args: Option<str> = .None
+    if attr(b.body, "args") is .Some(e) { args = .Some(c.shape(e, "${name}_args")) }
+    let returns: Option<db_cli.model.Answer> = .None
+    let answer = if mutation { attr(b.body, "returns") } else { c.need(b, "returns") }
+    if answer is .Some(e) {
+        let list = false
+        let inner = e.clone()
+        if e is .Call { name: f, args: items, .. } { if f == "list" && items.len() == 1 { list = true; inner = items[0].clone() } }
+        returns = .Some(db_cli.model.Answer { list, shape: c.shape(inner, "${name}_row") })
+    }
+    let fails: Vec<str> = []
+    if attr(b.body, "fails") is .Some(e) {
+        if e is .List { items, .. } {
+            for i in items {
+                let f = match i { .Ref { path, .. } => if path.len() == 2 && path[0] == "error" { path[1].clone() } else { "" }, _ => "" }
+                let http = c.m.http(f)
+                if http == 0 { c.bad(i.at(), "expected an error${near(f, ["error.${x.name}" for x in c.m.failures])}"); continue }
+                for g in fails { if c.m.http(g) == http { c.bad(i.at(), "`$f` and `$g` both use $http, so a client can't tell them apart") } }
+                fails.push(f)
+            }
+        } else { c.bad(e.at(), "write failures as a list: `[error.not_found]`") }
+    }
+    c.m.operations.push(db_cli.model.Operation { name, mutation, source, args, returns, fails })
+}
+
+priv fn Checker.settings(mut c: Checker, body: db_cli.hcl.Body) {
+    let seen = false
+    for b in body.blocks {
+        if b.words[0] != "database" || b.words.len() != 2 { continue }
+        if seen { c.bad(b.at, "there can only be one `database`") }
+        seen = true
+        c.name(b.at, b.words[1])
+        c.m.database = b.words[1].clone()
+        c.attrs(b.body, [])
+        for t in b.body.blocks {
+            if t.words.len() != 2 || t.words[0] != "target" { c.bad(t.at, "expected `target blood` or `target typescript`"); continue }
+            c.attrs(t.body, ["out"])
+            c.no_blocks(t.body, "target")
+            let out = match c.need(t, "out") { .Some(e) => c.text(e, "`out`"), .None => "" }
+            if t.words[1] == "blood" { c.m.blood_out = out } else if t.words[1] == "typescript" { c.m.ts_out = .Some(out) } else {
+                c.bad(t.at, "unknown target `${t.words[1]}`${near(t.words[1], ["blood", "typescript"])}")
+            }
+        }
+    }
+    if !seen { c.bad(db_cli.hcl.Pos { line: 1, col: 1 }, "add a `database NAME { ... }` block") } else if c.m.blood_out.is_empty() {
+        c.bad(db_cli.hcl.Pos { line: 1, col: 1 }, "the database needs `target blood { out = \"generated\" }`")
+    }
+}
+
+/// Two names that would become the same type in generated code.
+priv fn Checker.clashes(mut c: Checker) {
+    let used: Map<str, str> = Map.new()
+    let all: Vec<(str, str)> = []
+    for s in c.m.shapes { all.push((db_cli.model.pascal(s.name), "`${s.name}`")) }
+    for f in c.m.failures { all.push((db_cli.model.pascal(f.name), "`error ${f.name}`")) }
+    for o in c.m.operations {
+        all.push(("${db_cli.model.pascal(o.name)}Call", "`${o.name}`"))
+        if o.mutation { all.push(("${db_cli.model.pascal(o.name)}Reply", "`${o.name}`")) }
+    }
+    for w in ["Written", "Unavailable", "NotYet", "InvalidArgs", "Api", "Db", "Vec", "Option", "Map", "Set", "Result"] { all.push((w.clone(), "a built-in name")) }
+    for p in all {
+        if used.lookup(p.0) is .Some(other) { c.bad(db_cli.hcl.Pos { line: 1, col: 1 }, "$other and ${p.1} would both generate `${p.0}`; rename one") }
+        used.insert(p.0.clone(), p.1.clone())
+    }
+}
+
+pub struct Checked { pub model: db_cli.model.Model, pub problems: Vec<db_cli.hcl.Problem> }
+
+pub fn check(body: db_cli.hcl.Body, before: Option<db_cli.model.Model>) -> Checked {
+    let next: u32 = 1
+    if before is .Some(m) { next = m.next_table }
+    let c = Checker { problems: [], m: db_cli.model.Model { format: db_cli.model.FORMAT, database: "", blood_out: "", ts_out: .None, shapes: [], tables: [], histories: [], failures: [], operations: [], next_table: next } }
+    for a in body.attrs { c.bad(a.at, "`${a.key}` must be inside a block") }
+    c.settings(body)
+    for b in body.blocks {
+        let w = b.words[0].clone()
+        let kind = if (w == "oltp" || w == "olap") && b.words.len() > 1 { "$w ${b.words[1]}" } else { w.clone() }
+        let known: Vec<str> = ["database", "schema", "oltp table", "olap history", "error", "mutation", "query"]
+        if !known.contains(kind) { c.bad(b.at, "`$kind` isn't supported${near(kind, known)}"); continue }
+        let names = if kind == w { 2 } else { 3 }
+        if b.words.len() != names { c.bad(b.at, "`$kind` takes one name") } else { c.name(b.at, b.words[names - 1]) }
+    }
+    if c.problems.is_empty() {
+        // Each step only needs the ones before it, so blocks can come in any order.
+        for b in body.blocks { if b.words[0] == "schema" { c.schema(b) } }
+        for b in body.blocks { if b.words[0] == "oltp" { c.table(b, before) } }
+        for b in body.blocks { if b.words[0] == "olap" { c.history(b) } }
+        for b in body.blocks { if b.words[0] == "error" { c.failure(b) } }
+        for b in body.blocks { if b.words[0] == "mutation" || b.words[0] == "query" { c.operation(b) } }
+        // A dropped table stays, so its old log entries can still be skipped.
+        if before is .Some(m) {
+            for t in m.tables {
+                if t.dropped || c.m.table(t.name) is .None { c.m.tables.push(db_cli.model.Table { dropped: true, ..t.clone() }) }
+            }
+        }
+        if c.problems.is_empty() { c.clashes() }
+    }
+    Checked { model: c.m, problems: c.problems }
+}

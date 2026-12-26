@@ -1,0 +1,555 @@
+{
+  "format": 1,
+  "database": "shop",
+  "blood_out": "generated",
+  "ts_out": "generated/client.ts",
+  "shapes": [
+    {
+      "name": "item",
+      "fields": [
+        {
+          "name": "id",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        },
+        {
+          "name": "name",
+          "kind": {
+            "base": "text",
+            "optional": false,
+            "min": 1,
+            "max": 80
+          }
+        },
+        {
+          "name": "price",
+          "kind": {
+            "base": "float",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "stock",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 0,
+            "max": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "order",
+      "fields": [
+        {
+          "name": "shopper",
+          "kind": {
+            "base": "text",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        },
+        {
+          "name": "number",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        },
+        {
+          "name": "item",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "qty",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": 100
+          }
+        },
+        {
+          "name": "placed",
+          "kind": {
+            "base": "time",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "note",
+          "kind": {
+            "base": "text",
+            "optional": true,
+            "min": null,
+            "max": 200
+          }
+        }
+      ]
+    },
+    {
+      "name": "stock_changes",
+      "fields": [
+        {
+          "name": "lsn",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "at",
+          "kind": {
+            "base": "time",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "change",
+          "kind": {
+            "base": "text",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "id",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        },
+        {
+          "name": "name",
+          "kind": {
+            "base": "text",
+            "optional": false,
+            "min": 1,
+            "max": 80
+          }
+        },
+        {
+          "name": "price",
+          "kind": {
+            "base": "float",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "stock",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 0,
+            "max": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "order_log",
+      "fields": [
+        {
+          "name": "lsn",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "at",
+          "kind": {
+            "base": "time",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "change",
+          "kind": {
+            "base": "text",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "shopper",
+          "kind": {
+            "base": "text",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        },
+        {
+          "name": "number",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        },
+        {
+          "name": "item",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "qty",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": 100
+          }
+        },
+        {
+          "name": "placed",
+          "kind": {
+            "base": "time",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "note",
+          "kind": {
+            "base": "text",
+            "optional": true,
+            "min": null,
+            "max": 200
+          }
+        }
+      ]
+    },
+    {
+      "name": "remove_item_args",
+      "fields": [
+        {
+          "name": "id",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "buy_args",
+      "fields": [
+        {
+          "name": "shopper",
+          "kind": {
+            "base": "text",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        },
+        {
+          "name": "item",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "qty",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": 100
+          }
+        },
+        {
+          "name": "note",
+          "kind": {
+            "base": "text",
+            "optional": true,
+            "min": null,
+            "max": 200
+          }
+        }
+      ]
+    },
+    {
+      "name": "best_sellers_args",
+      "fields": [
+        {
+          "name": "limit",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": 50
+          }
+        }
+      ]
+    },
+    {
+      "name": "best_sellers_row",
+      "fields": [
+        {
+          "name": "item",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        },
+        {
+          "name": "sold",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": null,
+            "max": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "item_history_args",
+      "fields": [
+        {
+          "name": "id",
+          "kind": {
+            "base": "int",
+            "optional": false,
+            "min": 1,
+            "max": null
+          }
+        }
+      ]
+    }
+  ],
+  "tables": [
+    {
+      "id": 1,
+      "name": "items",
+      "shape": "item",
+      "key": [
+        "id"
+      ],
+      "defaults": [],
+      "layouts": [
+        {
+          "id": 1,
+          "columns": [
+            {
+              "id": 1,
+              "name": "id",
+              "base": "int",
+              "optional": false
+            },
+            {
+              "id": 2,
+              "name": "name",
+              "base": "text",
+              "optional": false
+            },
+            {
+              "id": 3,
+              "name": "price",
+              "base": "float",
+              "optional": false
+            },
+            {
+              "id": 4,
+              "name": "stock",
+              "base": "int",
+              "optional": false
+            }
+          ]
+        }
+      ],
+      "next_column": 5,
+      "dropped": false
+    },
+    {
+      "id": 2,
+      "name": "orders",
+      "shape": "order",
+      "key": [
+        "shopper",
+        "number"
+      ],
+      "defaults": [],
+      "layouts": [
+        {
+          "id": 1,
+          "columns": [
+            {
+              "id": 1,
+              "name": "shopper",
+              "base": "text",
+              "optional": false
+            },
+            {
+              "id": 2,
+              "name": "number",
+              "base": "int",
+              "optional": false
+            },
+            {
+              "id": 3,
+              "name": "item",
+              "base": "int",
+              "optional": false
+            },
+            {
+              "id": 4,
+              "name": "qty",
+              "base": "int",
+              "optional": false
+            },
+            {
+              "id": 5,
+              "name": "placed",
+              "base": "time",
+              "optional": false
+            },
+            {
+              "id": 6,
+              "name": "note",
+              "base": "text",
+              "optional": true
+            }
+          ]
+        }
+      ],
+      "next_column": 7,
+      "dropped": false
+    }
+  ],
+  "histories": [
+    {
+      "name": "stock_changes",
+      "table": "items"
+    },
+    {
+      "name": "order_log",
+      "table": "orders"
+    }
+  ],
+  "failures": [
+    {
+      "name": "no_item",
+      "http": 404
+    },
+    {
+      "name": "sold_out",
+      "http": 409
+    }
+  ],
+  "operations": [
+    {
+      "name": "put_item",
+      "mutation": true,
+      "source": "oltp",
+      "args": "item",
+      "returns": null,
+      "fails": []
+    },
+    {
+      "name": "remove_item",
+      "mutation": true,
+      "source": "oltp",
+      "args": "remove_item_args",
+      "returns": null,
+      "fails": [
+        "no_item"
+      ]
+    },
+    {
+      "name": "buy",
+      "mutation": true,
+      "source": "oltp",
+      "args": "buy_args",
+      "returns": {
+        "list": false,
+        "shape": "order"
+      },
+      "fails": [
+        "no_item",
+        "sold_out"
+      ]
+    },
+    {
+      "name": "shelf",
+      "mutation": false,
+      "source": "oltp",
+      "args": null,
+      "returns": {
+        "list": true,
+        "shape": "item"
+      },
+      "fails": []
+    },
+    {
+      "name": "best_sellers",
+      "mutation": false,
+      "source": "order_log",
+      "args": "best_sellers_args",
+      "returns": {
+        "list": true,
+        "shape": "best_sellers_row"
+      },
+      "fails": []
+    },
+    {
+      "name": "item_history",
+      "mutation": false,
+      "source": "stock_changes",
+      "args": "item_history_args",
+      "returns": {
+        "list": true,
+        "shape": "stock_changes"
+      },
+      "fails": []
+    }
+  ],
+  "next_table": 3
+}
